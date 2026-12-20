@@ -18,7 +18,7 @@ use crate::owner;
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
+use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
@@ -81,6 +81,14 @@ fn another_freefall(error: String) -> String {
         error
     }
 }
+
+/// How long after a confirmation pop-up is answered the user's input is
+/// not a takeover: the hand coming off the mouse, the Enter key let go.
+pub const ANSWER_SETTLE: Duration = Duration::from_millis(1500);
+
+/// Answers a confirmation the brain asks for (its summary); true approves.
+/// Without one the session answers by [`ConfirmPolicy`].
+pub type Confirmer = Box<dyn FnMut(&str) -> bool>;
 
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
@@ -146,6 +154,11 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    /// Asks the user to approve a step the brain's safety gate holds back.
+    confirmer: Option<Confirmer>,
+    /// Until then, the user's input is the hand coming off a confirmation
+    /// pop-up, not a takeover (Esc twice still stops).
+    answered_until: Option<Instant>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -178,6 +191,8 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
+            confirmer: None,
+            answered_until: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -450,7 +465,20 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = if self.stopped {
+                    false
+                } else if let Some(ask) = self.confirmer.as_mut() {
+                    let yes = ask(&r.summary);
+                    // The keys and clicks that answered the question are the
+                    // user's answer, not a takeover of what runs next.
+                    if let Some(m) = self.monitor.as_mut() {
+                        let _ = m();
+                    }
+                    self.answered_until = Some(Instant::now() + ANSWER_SETTLE);
+                    yes
+                } else {
+                    self.cfg.confirm == ConfirmPolicy::Approve
+                };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -634,6 +662,11 @@ impl<T: Transport> Client<T> {
         self.monitor = Some(monitor);
     }
 
+    /// Ask the user about each confirmation instead of the fixed policy.
+    pub fn set_confirmer(&mut self, confirmer: Confirmer) {
+        self.confirmer = Some(confirmer);
+    }
+
     /// Feed everything the user did since the last poll to the session.
     /// Returns the strongest decision (KillAll over Interrupt over Ignore).
     pub fn poll_user(&mut self) -> Result<Decision, String> {
@@ -641,8 +674,12 @@ impl<T: Transport> Client<T> {
             Some(m) => m(),
             None => return Ok(Decision::Ignore),
         };
+        let settling = self.answered_until.is_some_and(|t| Instant::now() < t);
         let mut strongest = Decision::Ignore;
         for e in events {
+            if settling && !matches!(e.kind, UserEventKind::KeyDown { escape: true }) {
+                continue;
+            }
             match self.on_user_event(e)? {
                 Decision::KillAll => strongest = Decision::KillAll,
                 Decision::Interrupt if strongest == Decision::Ignore => strongest = Decision::Interrupt,
@@ -653,9 +690,9 @@ impl<T: Transport> Client<T> {
     }
 
     /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; otherwise the
+    /// input backend opens it (a backend without a launcher says so).
+    fn open(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
             && app(name) != app(target)
@@ -665,7 +702,9 @@ impl<T: Transport> Client<T> {
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        let binding = self.binding();
+        let via = self.b.input.open(name, self.cfg.mode, binding)?;
+        Ok(json!({ "via": via, "opened": name }))
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

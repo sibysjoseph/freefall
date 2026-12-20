@@ -38,6 +38,9 @@ pub struct Args {
     pub yes: bool,
     /// Say the request by push to talk (hold the talk keys) instead of `--text`.
     pub voice: bool,
+    /// Keep listening in the background: every press of the talk keys is a
+    /// new task (the Windows client's voice-only mode; implies `--voice`).
+    pub listen: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -50,6 +53,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         seconds: 30,
         yes: false,
         voice: false,
+        listen: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -63,6 +67,10 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--voice" => a.voice = true,
+            "--listen" => {
+                a.listen = true;
+                a.voice = true;
+            }
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -84,13 +92,16 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
         return Err("--text needs a non-empty request".into());
     }
+    if a.listen && a.text.is_some() {
+        return Err("--listen takes every task by voice: leave out --text".into());
+    }
     if a.voice && a.text.is_some() {
         return Err("--voice says the request by push to talk: leave out --text".into());
     }
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--voice]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--voice] [--listen]";
 
 /// The question a real drive run asks before every task. Only `y` or `yes`
 /// lets the agent use the mouse and keyboard; anything else (Enter alone
@@ -234,6 +245,10 @@ pub struct RunHooks {
     /// (`true`, after the request is taken) and back afterwards (`false`), so
     /// the agent neither sees nor types into it. None: nothing to move.
     pub step_aside: Option<Box<dyn FnMut(bool)>>,
+    /// Asks the user about each step the brain's safety gate wants
+    /// confirmed (the background listener's pop-up). None: every
+    /// confirmation is denied, as a headless client must.
+    pub confirm: Option<crate::session::Confirmer>,
 }
 
 impl RunHooks {
@@ -248,6 +263,7 @@ impl RunHooks {
             talk: None,
             drive_ask: None,
             step_aside: None,
+            confirm: None,
         }
     }
 }
@@ -278,6 +294,9 @@ pub fn run_with_output(
     // Don't submit a task the client would abandon at once.
     if (a.text.is_some() || a.voice) && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
+    }
+    if a.listen {
+        return Err("--listen runs in the Windows client only: use --voice".into());
     }
     if a.voice && hooks.talk.is_none() {
         return Err("push to talk is not available in this client: use --text".into());
@@ -311,6 +330,9 @@ pub fn run_with_output(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
+    if let Some(confirm) = hooks.confirm.take() {
+        c.set_confirmer(confirm);
+    }
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
@@ -977,6 +999,15 @@ mod tests {
             assert!(!drive_yes(Some(a)), "{a:?}");
         }
         assert!(!drive_yes(None));
+    }
+
+    #[test]
+    fn listen_takes_every_task_by_voice() {
+        let a = parse_args(&s(&["--listen", "--mode", "drive"])).unwrap();
+        assert!(a.listen && a.voice && a.mode == Mode::Drive);
+        assert!(parse_args(&s(&["--listen", "--text", "hi"])).is_err());
+        let err = run_with_output("test", &a, fakes::backends(None).0, RunHooks::fake(), |_| {}).unwrap_err();
+        assert!(err.contains("Windows client only"), "{err}");
     }
 
     #[test]

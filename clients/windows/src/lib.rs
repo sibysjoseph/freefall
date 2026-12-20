@@ -30,6 +30,8 @@ pub mod brain;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod listen;
+pub mod open;
 pub mod talk;
 pub mod uia;
 pub mod winlist;
@@ -76,6 +78,9 @@ pub fn main() -> i32 {
         }
     };
     let print = |line: String| println!("{line}");
+    if a.listen && !a.fake {
+        return listen_main(&a);
+    }
     let result = if a.fake {
         // --fake never starts a brain: it is the Start menu entry's check
         // for one that already answers.
@@ -90,6 +95,23 @@ pub fn main() -> i32 {
         run_real(&a, print)
     };
     runner::exit_code(result)
+}
+
+#[cfg(windows)]
+fn listen_main(a: &Args) -> i32 {
+    match win::listen::run(a) {
+        Ok(()) => 0,
+        Err(e) => {
+            win::listen::show_error(&e);
+            1
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn listen_main(_: &Args) -> i32 {
+    eprintln!("--listen runs on Windows only");
+    2
 }
 
 /// A real run, with the bundled brain started first when none listens
@@ -142,8 +164,43 @@ pub fn explain(error: String) -> String {
     }
 }
 
+/// How a real run asks and listens: in the terminal (a `--text` or
+/// `--voice` run) or through pop-ups (the background listener, `--listen`).
+pub struct Ui {
+    /// The recipients' consent before the first frame.
+    pub consent: Gate,
+    /// The drive question before the task.
+    pub drive_ask: consent::Ask,
+    /// Push to talk; None for a `--text` run.
+    pub talk: Option<Box<dyn freefall_client_core::talk::Talk>>,
+    /// Moves this process's console out of the way while driving.
+    pub step_aside: Option<Box<dyn FnMut(bool)>>,
+    /// Asks about each step the brain wants confirmed; None denies them.
+    pub confirm: Option<freefall_client_core::session::Confirmer>,
+}
+
 #[cfg(windows)]
 fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
+    let ui = Ui {
+        // What is shared, printed once the user said yes.
+        consent: Gate::terminal(a.yes).sharing(disclosure(a)),
+        // Drive asks before every task, in this terminal.
+        drive_ask: Box::new(consent::ask_terminal),
+        talk: a.voice.then(|| Box::new(win::mic::WinTalk::default()) as _),
+        step_aside: Some(win::console::step_aside()),
+        // A terminal run cannot ask while the agent drives: confirmations are denied.
+        confirm: None,
+    };
+    let result = real_with(a, owner_token, output, ui);
+    if a.voice {
+        win::mic::flush_console_input();
+    }
+    result
+}
+
+/// One real run with the Windows backends, asking and listening through `ui`.
+#[cfg(windows)]
+pub fn real_with(a: &Args, owner_token: Option<String>, output: impl FnMut(String), ui: Ui) -> Result<(), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
@@ -153,19 +210,14 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         target: target.unwrap_or(FAKE_TARGET),
         // The session owns the monitor; the hooks come off when it ends.
         user_events: Box::new(move || monitor.drain()),
-        // What is shared, printed once the user said yes.
-        consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
+        consent: Some(ui.consent),
         owner_token,
-        talk: a.voice.then(|| Box::new(win::mic::WinTalk::default()) as _),
-        // Drive asks before every task, in this terminal.
-        drive_ask: Some(Box::new(consent::ask_terminal)),
-        step_aside: Some(win::console::step_aside()),
+        talk: ui.talk,
+        drive_ask: Some(ui.drive_ask),
+        step_aside: ui.step_aside,
+        confirm: ui.confirm,
     };
-    let result = runner::run_with_output(CLIENT_NAME, a, backends, hooks, output);
-    if a.voice {
-        win::mic::flush_console_input();
-    }
-    result
+    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
 }
 
 #[cfg(not(windows))]
@@ -178,6 +230,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
         talk: None,
         drive_ask: Some(Box::new(consent::ask_terminal)),
         step_aside: None,
+        confirm: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }

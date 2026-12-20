@@ -6,6 +6,7 @@ pub mod capture;
 pub mod console;
 pub mod input;
 pub mod jpeg;
+pub mod listen;
 pub mod mic;
 pub mod monitor;
 pub mod probe;

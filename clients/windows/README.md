@@ -29,6 +29,59 @@ file name, and why each did not count); titles can name your files, so edit
 them before sharing that list.
 Esc twice stops everything.
 
+## Voice only: the background listener
+
+`freefall-windows --listen --mode drive` is voice-only Freefall, and what
+the Start menu entry runs. It closes its console window, starts the bundled
+brain with no window of its own and keeps it, and waits for Ctrl+Space in
+any app: hold it, say the task, let go. Each press is a new task.
+
+- **Asking.** Questions come as Yes/No pop-ups instead of the terminal. When
+  it starts it asks once whether it may use the mouse and keyboard. Yes:
+  every voice task acts right away until the listener stops (or you sign
+  out); No: every task is a practice run. The first start also asks whether
+  to start with Windows (an HKCU `Run` entry, which Settings > Apps >
+  Startup can turn off), and the first task asks the recipients consent as
+  every real run does (kept in `~/.freefall/client-consent.json`).
+- **Steps the brain holds back.** When the brain's safety gate wants a step
+  confirmed (typing where the focused element is unknown, a risky shortcut),
+  a pop-up names the step: Yes runs it, No skips it. At most one pop-up
+  per task; later ones in the same task are skipped. Once acting is
+  allowed, a step whose only reason is "the focused element is unknown" runs
+  without asking (this client does not report focus yet, so every typed line
+  would ask). For 1.5 s after a pop-up is answered, input other than Esc is
+  the hand coming off it, not a takeover. Terminal runs still deny every
+  confirmation.
+- **The talk key is Freefall's.** No task may press Ctrl+Space (drive or
+  background): the planner once copied the instructions it saw on screen
+  and pressed it.
+- **Status.** Windows' own speech sounds from `%WINDIR%\Media`: "Speech On"
+  when it starts listening to you, "Speech Off" when a task is done,
+  "Speech Misrecognition" when it stopped or failed (the system beep if a
+  file is missing). What each task did goes to
+  `~/.freefall/listen.log` (started over past 1 MB).
+- **Stopping.** Esc twice stops a task, and any key or click of yours takes
+  over, as in every run. Start Freefall again while it listens and it offers
+  to stop listening.
+- **Recording.** The microphone opens when Ctrl+Space goes down, before the
+  session to the brain is up; 4 s of buffers hold what is said meanwhile.
+  Nothing is captured or sent while it only waits for the keys.
+- Each task may run 600 s unless `--seconds` says otherwise.
+
+The Start menu entry's typed prompt is still there: `freefall.cmd --typed`.
+
+## Opening apps, folders and web pages
+
+`open "Notepad"` (what the brain sends for "open Notepad") works in drive
+and background mode. The client asks the shell first (`ShellExecuteW`):
+an app it knows by name (`notepad`, `mspaint`, `notepad.exe`), a full folder
+path (`C:\Users\me\Downloads`) or an http(s) address. When the shell does
+not know the name (a Store app such as Calculator, a display name with
+spaces), drive mode opens the Start menu, types the name and presses Enter,
+as a person would. Refused: scripts and installers (`.bat`, `.cmd`, `.ps1`,
+`.msi`, ...), any other path, arguments after the name, and shell syntax.
+In Private mode only the bound app may be opened.
+
 ## Push to talk
 
 `--voice` takes the task by voice instead of `--text`, as the macOS app does:
@@ -255,8 +308,10 @@ and `freefall-windows` both work by name in a new terminal (public #1105).
 - **What a user sees.** The installer shows the license, its progress and a
   last page that says where Freefall was installed and that it is in the
   Start menu (WiX's UI extension, pinned to the WiX version). The Start menu
-  entry "Freefall" (all users) runs `freefall.cmd`. It first says that
-  Freefall can click and type for you and asks before each task. It starts the brain in its own minimized window through
+  entry "Freefall" (all users) runs `freefall.cmd`, which starts the
+  background listener (`freefall-windows --listen --mode drive`, see "Voice
+  only") and closes. `freefall.cmd --typed` keeps the typed prompt: it first
+  says that Freefall can click and type for you and asks before each task. It starts the brain in its own minimized window through
   `freefall-brain.cmd`, unless a brain already answers. It waits up to a
   minute for the connection check to pass (`freefall-windows --fake` with no
   task: fake backends, so the check installs no input hooks and captures no

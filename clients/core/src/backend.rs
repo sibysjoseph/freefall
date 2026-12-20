@@ -67,6 +67,13 @@ pub trait Input {
     fn held(&self) -> Vec<String> {
         Vec::new()
     }
+    /// `open "name"` in Background or Drive mode: start an app, or open a
+    /// folder or web address. Returns `observed.via`. A backend without a
+    /// launcher says so.
+    fn open(&mut self, name: &str, mode: Mode, target: Option<TargetBinding>) -> Result<&'static str, String> {
+        let _ = (name, mode, target);
+        Err("bad_command: this client cannot open apps or folders yet".into())
+    }
     /// Let go of everything the agent holds; returns what was released. The
     /// session calls it on Esc twice, user takeover, a failed post, `release
     /// all` and exit. A backend whose post fails part way through also

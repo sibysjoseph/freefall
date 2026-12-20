@@ -213,9 +213,9 @@ def test_the_launcher_starts_the_brain_once_and_asks_before_driving():
     assert '"%CLIENT%" --fake >nul 2>&1 && goto ready' in body
     probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
     assert len(probes) == 2 and all("--fake" in p for p in probes), probes
-    # Says plainly, before anything, that it acts only after a y for each task.
+    # The typed path says plainly, before anything, that it acts only after a y for each task.
     notice = START.index("type y to let it use the mouse and keyboard")
-    assert notice < START.index('"%CLIENT%"') and "practice run that only shows what it would do" in START
+    assert START.index(":typed") < notice < START.index('"%CLIENT%" --fake') and "practice run that only shows what it would do" in START
     assert 'start "Freefall brain" /min "%HERE%freefall-brain.cmd" --only-named-hosted' in body
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
@@ -225,7 +225,13 @@ def test_the_launcher_starts_the_brain_once_and_asks_before_driving():
     assert 'set "BLANK=!TASK: =!"\nif not defined BLANK (\nendlocal\ngoto voice\n)' in body
     assert "if not defined TASK goto voice" in body and ':voice\n"%CLIENT%" --mode drive --seconds 600 --voice\ngoto ask' in body
     # Drive only: the client asks before every task (y acts, Enter is a practice run).
-    assert body.count("--mode drive") == 2 and "--yes" not in body
+    assert body.count("--mode drive") == 3 and "--yes" not in body
+    # Voice only by default: the listener takes over and the launcher closes;
+    # --typed keeps the typed prompt.
+    listen = 'if /i "%~1"=="--typed" goto typed\nif not exist "%CLIENT%" goto no_client\n'
+    listen += 'start "Freefall" /min "%CLIENT%" --listen --mode drive\nexit /b 0\n\n:typed'
+    assert listen in body
+    assert body.index(listen) < body.index('"%CLIENT%" --fake'), "the listener starts its own brain"
 
 
 _FAKE_CLIENT = r"""@echo off
@@ -251,6 +257,8 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     and task prompt replaced, so nothing waits, opens or listens."""
     script = START.replace(r"bin\freefall-windows.exe", r"bin\freefall-windows.cmd")
     script = script.replace('"%CLIENT%" --fake', 'call "%CLIENT%" --fake')
+    # The typed path: the default hands over to the listener and closes.
+    script = script.replace('start "Freefall" /min "%CLIENT%" --listen', 'call "%CLIENT%" --listen')
     script = script.replace('start "Freefall brain" /min "%HERE%', 'call "%HERE%')
     script = script.replace('set /p "TASK=What should Freefall do? "', "echo TASK-PROMPT& exit /b 0")
     # The owner token comes from the bundled Python; the stand-in prints a fixed one.
@@ -277,7 +285,7 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
             (here / "brain/python/python.exe").write_bytes(b"MZ")
         # stdin from nul: timeout and pause return at once.
         done = subprocess.run(
-            ["cmd.exe", "/d", "/c", "call", str(here / "freefall.cmd")],
+            ["cmd.exe", "/d", "/c", "call", str(here / "freefall.cmd"), "--typed"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
