@@ -98,6 +98,9 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
 pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
+/// The client runs `open "Name"` lines (apps, folders, web addresses), so
+/// the brain plans them instead of the Start menu.
+pub const OPEN_CAPABILITY: &str = "open";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]

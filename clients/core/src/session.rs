@@ -233,6 +233,9 @@ impl<T: Transport> Client<T> {
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
+        if self.b.input.can_open() {
+            capabilities.push(OPEN_CAPABILITY.to_string());
+        }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
         if self.cfg.platform.as_deref() == Some("windows")
@@ -704,7 +707,16 @@ impl<T: Transport> Client<T> {
         }
         let binding = self.binding();
         let via = self.b.input.open(name, self.cfg.mode, binding)?;
-        Ok(json!({ "via": via, "opened": name }))
+        // What it opened, as docs/PROTOCOL.md names it (observed.open).
+        let lower = name.trim().to_ascii_lowercase();
+        let kind = if lower.starts_with("http://") || lower.starts_with("https://") {
+            "url"
+        } else if lower.contains(":\\") {
+            "folder"
+        } else {
+            "app"
+        };
+        Ok(json!({ "via": via, "open": kind }))
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

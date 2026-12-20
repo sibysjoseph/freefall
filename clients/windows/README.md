@@ -97,6 +97,29 @@ as a person would. Refused: scripts and installers (`.bat`, `.cmd`, `.ps1`,
 `.msi`, ...), any other path, arguments after the name, and shell syntax.
 In Private mode only the bound app may be opened.
 
+With capability `open` in `session.create`, the brain's planner prompt
+lists `open "Name"` for this client and tells it never to go through the
+Start menu (through Start, a `type` on the next line landed in the search box
+while the app was still starting). In drive mode `open` answers only once a
+new window other than Start or its search is in front (up to 6 s, then
+0.4 s for it to draw), so the next line types into the app.
+
+### Testing a branch on an installed Freefall
+
+The MSI's brain is a package in its own Python
+(`<install>\brain\python\Lib\site-packages\freefall`), and a client built
+from a branch talks to it: a change on both sides (a capability, a prompt)
+needs the brain replaced too. In an elevated PowerShell, from the checkout:
+
+```powershell
+cargo build --release --manifest-path clients\Cargo.toml -p freefall-windows
+.\clients\windows\packaging\update-brain.ps1 -Client clients\target\release\freefall-windows.exe
+```
+
+It stops Freefall, keeps the shipped brain once as `freefall.before-update`,
+copies `src\freefall` over it and checks that it imports. `-Restore` puts the
+shipped brain back; so does reinstalling the MSI.
+
 ## Push to talk
 
 `--voice` takes the task by voice instead of `--text`, as the macOS app does:

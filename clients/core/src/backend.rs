@@ -67,6 +67,11 @@ pub trait Input {
     fn held(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Whether this backend opens apps (`open`): the session tells the brain
+    /// (capability `open`), which then plans `open "Name"` lines.
+    fn can_open(&self) -> bool {
+        false
+    }
     /// `open "name"` in Background or Drive mode: start an app, or open a
     /// folder or web address. Returns `observed.via`. A backend without a
     /// launcher says so.
