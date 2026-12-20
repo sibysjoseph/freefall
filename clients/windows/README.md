@@ -43,7 +43,10 @@ The microphone is open only while the keys are held, a recording stops at
 The client waits 60 s for the keys. The keys are read with
 `GetAsyncKeyState`, so they work whichever window is in front; Ctrl+Space
 also reaches that window (in most apps it does nothing), and what it types
-into Freefall's own console is dropped when the run ends.
+into Freefall's own console is dropped when the run ends. While it waits, the
+client keeps reading the brain's connection, so the brain's keep-alive pings
+are answered. Like Esc twice, the keys are hidden from Freefall while an app
+running as administrator is in front; the client says so while it waits.
 
 The brain the client or the Start menu entry starts uses a hosted
 speech-to-text only when one is named (see "Keys and hosted services"

@@ -349,10 +349,19 @@ fn push_to_talk<T: Transport>(
     ));
     let start = Instant::now();
     let mut last_frame = Instant::now();
+    let mut noticed: Option<String> = None;
     loop {
         c.poll_user()?;
         if c.stopped() {
             return Ok(false);
+        }
+        keep_up(c)?;
+        let notice = t.notice();
+        if notice != noticed {
+            if let Some(n) = &notice {
+                output(n.clone());
+            }
+            noticed = notice;
         }
         if t.wait_press(Duration::from_millis(100))? {
             break;
@@ -377,6 +386,7 @@ fn push_to_talk<T: Transport>(
             t.stop();
             return Ok(false);
         }
+        keep_up(c)?;
         match t.next(Duration::from_millis(50))? {
             Heard::Pcm(chunk) => {
                 let n = talk::fits(sent, chunk.len());
@@ -398,6 +408,21 @@ fn push_to_talk<T: Transport>(
     c.end_audio()?;
     output(format!("sent {:.1} s of speech to the brain", talk::seconds(sent)));
     Ok(true)
+}
+
+/// Read what the brain sent while the user waits or talks, without
+/// blocking: the socket keeps answering the brain's pings (unread, the brain
+/// dropped the connection after about 50 s), and a brain that refuses the
+/// request ends the wait with its words.
+fn keep_up<T: Transport>(c: &mut Client<T>) -> Result<(), String> {
+    while let Some(event) = c.pump(Duration::ZERO)? {
+        if let BrainEvent::Error(e) = event
+            && REFUSED_REQUEST.contains(&e.code.as_str())
+        {
+            return Err(e.message);
+        }
+    }
+    Ok(())
 }
 
 /// Session log lines for the terminal, each with `prefix`. A run whose
@@ -885,6 +910,31 @@ mod tests {
         let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |l| out.push(l));
         assert_eq!(outcome, Ok(()));
         assert_eq!(out, ["task: open notepad"]);
+    }
+
+    #[test]
+    fn waiting_for_the_talk_keys_keeps_reading_the_brain() {
+        // public: unread, the socket left the brain's pings unanswered and the
+        // brain dropped it before the 60 s wait ended (os error 10053).
+        use crate::protocol::{encode, ev};
+        use crate::talk::FakeTalk;
+        use crate::transport::mem_pair;
+        use serde_json::json;
+
+        let (transport, mut brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("test"), transport, fakes::backends(None).0);
+        let created = json!({"session": "s_1", "brain": "test"});
+        brain
+            .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))
+            .unwrap();
+        c.start(Duration::from_secs(1)).unwrap();
+        let error = json!({"code": "missing_key", "message": "No key for Gemini."});
+        brain.send_text(encode(ev::ERROR, Some("s_1"), 1.0, 2, &error)).unwrap();
+        let mut talk = FakeTalk::tone();
+        talk.presses_after = u32::MAX;
+        let asked = push_to_talk(&mut c, &mut talk, Duration::from_secs(60), &mut |_| {});
+        assert_eq!(asked, Err("No key for Gemini.".into()));
+        assert!(!talk.pressed, "read before the keys were held");
     }
 
     #[test]

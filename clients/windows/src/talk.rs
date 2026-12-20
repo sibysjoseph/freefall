@@ -32,6 +32,18 @@ pub fn wave_format() -> (u16, u16, u32, u32, u16, u16) {
     (WAVE_FORMAT_PCM, 1, 24_000, BYTES_PER_SECOND as u32, 2, 16)
 }
 
+/// Said while waiting for the keys when an app running as administrator is
+/// in front and this client is not: Windows hides that app's keys from
+/// `GetAsyncKeyState` here (UIPI), as it does from the Esc-twice hooks.
+pub fn elevated_notice(front_elevated: bool, self_elevated: bool) -> Option<String> {
+    (front_elevated && !self_elevated).then(|| {
+        format!(
+            "An app running as administrator is in front: Windows hides its keys from Freefall, \
+             so {KEYS} may not be seen. Click a normal window, then hold {KEYS}."
+        )
+    })
+}
+
 /// What a failed `waveInOpen` means for the user.
 pub fn open_error(code: u32) -> String {
     let why = match code {
@@ -73,6 +85,13 @@ mod tests {
         assert_eq!(align, channels * bits / 8);
         assert_eq!(BUFFER_BYTES, 1920, "40 ms");
         assert_eq!(BUFFER_BYTES % align as usize, 0);
+    }
+
+    #[test]
+    fn an_elevated_front_app_is_named_only_when_it_hides_the_keys() {
+        assert!(elevated_notice(true, false).unwrap().contains("administrator"));
+        assert_eq!(elevated_notice(true, true), None, "an elevated client sees its keys");
+        assert_eq!(elevated_notice(false, false), None);
     }
 
     #[test]

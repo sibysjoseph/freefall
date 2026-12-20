@@ -46,6 +46,12 @@ pub trait Talk {
     /// Stop recording now (the client reached [`MAX_TALK_BYTES`] or the
     /// user pressed Esc twice). Dropping the talk does the same.
     fn stop(&mut self) {}
+    /// Something that keeps the keys from being seen right now, said once
+    /// while waiting (on Windows: an app running as administrator is in
+    /// front). None when nothing is in the way.
+    fn notice(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// A scripted talk for `--fake` runs and tests: the keys are "held" at once

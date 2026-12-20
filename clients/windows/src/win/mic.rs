@@ -9,13 +9,19 @@ use std::sync::atomic::{Ordering, compiler_fence};
 use std::time::{Duration, Instant};
 
 use freefall_client_core::talk::{Heard, Talk};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::{
     CALLBACK_NULL, HWAVEIN, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WHDR_DONE, waveInAddBuffer, waveInClose, waveInOpen,
     waveInPrepareHeader, waveInReset, waveInStart, waveInUnprepareHeader,
 };
 use windows::Win32::Media::MMSYSERR_NOERROR;
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Console::{FlushConsoleInputBuffer, GetStdHandle, STD_INPUT_HANDLE};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SPACE};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::PSTR;
 
 use crate::talk::{self, BUFFER_BYTES, BUFFERS};
@@ -30,6 +36,45 @@ fn keys_held() -> bool {
         )
     };
     talk::held(talk::key_down(ctrl), talk::key_down(space))
+}
+
+/// Whether `process` runs elevated (as administrator). None when it cannot be told.
+fn elevated(process: HANDLE) -> Option<bool> {
+    let mut token = HANDLE::default();
+    let mut e = TOKEN_ELEVATION::default();
+    let mut len = 0u32;
+    // SAFETY: `token` is closed below; `e` is the size passed.
+    unsafe {
+        OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+        let read = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut e as *mut TOKEN_ELEVATION as *mut _),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        let _ = CloseHandle(token);
+        read.ok()?;
+    }
+    Some(e.TokenIsElevated != 0)
+}
+
+/// Whether the window in front belongs to an elevated process.
+fn front_elevated() -> bool {
+    // SAFETY: plain queries; the process handle is closed below.
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let up = elevated(process).unwrap_or(false);
+        let _ = CloseHandle(process);
+        up
+    }
 }
 
 /// One waveIn buffer. `hdr` first and `repr(C)`, so it is aligned. The
@@ -250,6 +295,12 @@ impl Talk for WinTalk {
     fn stop(&mut self) {
         self.recorder = None;
         self.released = true;
+    }
+
+    fn notice(&mut self) -> Option<String> {
+        // SAFETY: the pseudo-handle of this process needs no closing.
+        let me = elevated(unsafe { GetCurrentProcess() }).unwrap_or(false);
+        talk::elevated_notice(front_elevated(), me)
     }
 }
 
