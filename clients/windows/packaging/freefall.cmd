@@ -2,6 +2,8 @@
 rem Freefall (the Start menu entry): start the bundled brain in its own window
 rem unless one already answers, then ask for tasks and run each one with the
 rem Windows client in its default mode, dry-run: nothing is clicked or typed.
+rem An empty answer takes the task by push to talk instead (--voice): hold
+rem Ctrl+Space, say it, let go, as in the Mac app.
 rem No program of its own: cmd.exe runs this, and the brain runs through
 rem freefall-brain.cmd (python.exe -I -B).
 setlocal EnableExtensions DisableDelayedExpansion
@@ -95,18 +97,29 @@ exit /b 1
 
 :ready
 echo Freefall is ready. Esc twice stops a task.
+echo Type a task, or press Enter on an empty line to say it: hold Ctrl+Space,
+echo speak, then let go.
 echo The brain keeps running in its own window; close that window to stop it.
 echo.
 
 :ask
 set "TASK="
 set /p "TASK=What should Freefall do? "
-if not defined TASK goto ask
+if not defined TASK goto voice
 rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
 rem so the task stays one argument.
 setlocal EnableDelayedExpansion
 set "TASK=!TASK:"=!"
 "!CLIENT!" --text "!TASK!"
 endlocal
+echo.
+goto ask
+
+:voice
+rem Push to talk: the client waits for Ctrl+Space, streams the microphone to
+rem the brain while it is held, and the brain transcribes it. The brain
+rem started above uses a hosted speech-to-text only when one is named
+rem (FREEFALL_STT); the client says how when none is.
+"%CLIENT%" --voice
 echo.
 goto ask

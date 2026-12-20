@@ -5,7 +5,7 @@ backends. One binary, `freefall-windows`, talks to the brain over the loopback
 WebSocket like the macOS app does.
 
 ```
-freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
+freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..." | --voice]
                  [--mode dry-run|background|guide] [--private APP] [--seconds N]
 freefall-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
@@ -26,6 +26,40 @@ matches, the error lists the visible windows it considered (title, executable
 file name, and why each did not count); titles can name your files, so edit
 them before sharing that list.
 Esc twice stops everything.
+
+## Push to talk
+
+`--voice` takes the task by voice instead of `--text`, as the macOS app does:
+hold **Ctrl+Space**, say the task, let go. In the Start menu entry, press
+Enter on an empty "What should Freefall do?" line to talk.
+
+While the keys are held the client records the default microphone (waveIn
+through the wave mapper, which converts it to 16-bit 24 kHz mono) and
+streams it to the brain as `audio_in` frames; letting go sends
+`input.audio.end`. The brain transcribes the recording with its
+speech-to-text and runs the task, which the client prints as `task: ...`.
+The microphone is open only while the keys are held, a recording stops at
+120 s (the most the brain transcribes at a time), and Esc twice cancels it.
+The client waits 60 s for the keys. The keys are read with
+`GetAsyncKeyState`, so they work whichever window is in front; Ctrl+Space
+also reaches that window (in most apps it does nothing), and what it types
+into Freefall's own console is dropped when the run ends.
+
+The brain the client or the Start menu entry starts uses a hosted
+speech-to-text only when one is named (see "Keys and hosted services"
+below). Name one once, for example with the Gemini key you already use for
+the planner, then close the "Freefall brain" window and start Freefall again:
+
+```powershell
+setx FREEFALL_STT gemini:gemini-3.5-flash-lite
+```
+
+`openai:gpt-4o-mini-transcribe` works with an OpenAI key. Without one the
+brain answers that voice is off and the client says how to name one; typing
+still works. Windows must let desktop apps use the microphone (Settings >
+Privacy & security > Microphone), or the recording is silent and the brain
+answers "No speech heard". `--voice --fake` sends a second of tone from a
+scripted talk instead of the microphone.
 
 Command results and replies go to stdout. The exit status is 0 when the task
 is done, when you stopped it with Esc twice, or when there was no `--text`
@@ -55,6 +89,7 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
 | Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`) |
 | Held keys and buttons | what the agent holds (`hold control`, `hold mouse`) is tracked and let go of on Esc twice, takeover, `release all`, a `SendInput` that Windows cuts short (including a character left half typed) and exit; `computer.input.nack` lists what was released | core `plan::Held`, `Input::release_all`; `keys.rs` |
+| Push to talk | `GetAsyncKeyState` (Ctrl and Space), `waveInOpen` on `WAVE_MAPPER` with `CALLBACK_NULL`, 40 ms buffers polled for `WHDR_DONE` and queued again, `waveInReset` on release; `FlushConsoleInputBuffer` after the run | `talk.rs` (keys, format, open errors), core `talk.rs` (cap, errors), `runner.rs` (`push_to_talk`) |
 | Esc twice, takeover | `WH_KEYBOARD_LL` and `WH_MOUSE_LL` on their own thread, never swallowing input; the session polls them between brain messages and before every command; if the hook loop fails (`GetMessageW` returns -1) the session stops as if Esc was pressed twice | `hooks.rs`, core `safety.rs`, `session.rs` (`poll_user`) |
 
 Esc twice stops the session in every mode. Takeover (user input interrupting

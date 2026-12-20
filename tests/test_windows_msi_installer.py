@@ -220,6 +220,8 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
     assert '"!CLIENT!" --text "!TASK!"' in body
+    # An empty answer takes the task by push to talk (hold Ctrl+Space), not a re-prompt.
+    assert "if not defined TASK goto voice" in body and ':voice\n"%CLIENT%" --voice\ngoto ask' in body
     assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
 
 

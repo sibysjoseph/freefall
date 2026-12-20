@@ -19,6 +19,7 @@ pub use freefall_protocol as protocol;
 pub mod runner;
 pub mod safety;
 pub mod session;
+pub mod talk;
 pub mod transport;
 
 pub use session::{Client, ClientConfig};
