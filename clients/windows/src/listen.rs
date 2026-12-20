@@ -145,6 +145,37 @@ pub fn confirm_question(summary: &str) -> String {
     )
 }
 
+/// What the listener does with a step the brain wants confirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    /// Approved without asking: the user allowed acting for the session and
+    /// the only reason to ask is that the focused element is unknown (the
+    /// Windows client does not report focus yet), which every typed line
+    /// would otherwise ask about.
+    Allow,
+    /// Ask in a pop-up.
+    Ask,
+    /// Denied without asking: this task already asked once.
+    Deny,
+}
+
+/// The suffix the brain adds to a confirmation whose only reason is
+/// unknown focus (`dispatch.ask`: `press return (the focused element is
+/// unknown)`).
+pub const UNKNOWN_FOCUS: &str = " (the focused element is unknown)";
+
+/// At most one pop-up per task; unknown focus alone never asks once the
+/// user allowed acting.
+pub fn confirm_policy(summary: &str, drive_allowed: bool, asked_this_task: bool) -> Confirm {
+    if drive_allowed && summary.ends_with(UNKNOWN_FOCUS) {
+        Confirm::Allow
+    } else if asked_this_task {
+        Confirm::Deny
+    } else {
+        Confirm::Ask
+    }
+}
+
 /// The log starts over past this size.
 pub const LOG_MAX_BYTES: u64 = 1 << 20;
 
@@ -209,6 +240,31 @@ mod tests {
         let q = confirm_question(r#"type "hello" (the focused element is unknown)"#);
         assert!(q.contains(r#"type "hello" (the focused element is unknown)"#), "{q}");
         assert!(q.contains("Allow this step?"));
+    }
+
+    #[test]
+    fn unknown_focus_never_floods_and_one_question_per_task() {
+        let typed = r#"type "hello" (the focused element is unknown)"#;
+        assert_eq!(confirm_policy(typed, true, false), Confirm::Allow);
+        assert_eq!(confirm_policy(typed, true, true), Confirm::Allow);
+        assert_eq!(
+            confirm_policy(typed, false, false),
+            Confirm::Ask,
+            "practice runs never approve"
+        );
+        let send = r#"press return (the focused element is button "Send", where Return may send)"#;
+        assert_eq!(confirm_policy(send, true, false), Confirm::Ask);
+        assert_eq!(confirm_policy(send, true, true), Confirm::Deny);
+        let held = "press return (the focused element is unknown) (held: control)";
+        assert_eq!(
+            confirm_policy(held, true, false),
+            Confirm::Ask,
+            "a held key is more than unknown focus"
+        );
+        assert_eq!(
+            confirm_policy(r#"type "x (the focused element is unknown)""#, true, false),
+            Confirm::Ask
+        );
     }
 
     #[test]

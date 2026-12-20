@@ -45,9 +45,16 @@ any app: hold it, say the task, let go. Each press is a new task.
   every real run does (kept in `~/.freefall/client-consent.json`).
 - **Steps the brain holds back.** When the brain's safety gate wants a step
   confirmed (typing where the focused element is unknown, a risky shortcut),
-  a pop-up names the step: Yes runs it, No skips it. The keys and clicks
-  that answer the pop-up never count as a takeover. Terminal runs still
-  deny every confirmation.
+  a pop-up names the step: Yes runs it, No skips it. At most one pop-up
+  per task; later ones in the same task are skipped. Once acting is
+  allowed, a step whose only reason is "the focused element is unknown" runs
+  without asking (this client does not report focus yet, so every typed line
+  would ask). For 1.5 s after a pop-up is answered, input other than Esc is
+  the hand coming off it, not a takeover. Terminal runs still deny every
+  confirmation.
+- **The talk key is Freefall's.** No task may press Ctrl+Space (drive or
+  background): the planner once copied the instructions it saw on screen
+  and pressed it.
 - **Status.** Windows' own speech sounds from `%WINDIR%\Media`: "Speech On"
   when it starts listening to you, "Speech Off" when a task is done,
   "Speech Misrecognition" when it stopped or failed (the system beep if a

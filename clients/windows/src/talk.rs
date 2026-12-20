@@ -5,7 +5,44 @@
 //! takes (16-bit, 24 kHz, mono). The microphone opens only while the keys
 //! are held. These are the decisions, tested on any OS.
 
+use freefall_client_core::plan::PlannedEvent;
 use freefall_client_core::talk::BYTES_PER_SECOND;
+
+use crate::keys::{Vk, virtual_key};
+
+/// Why a line that holds Ctrl and Space together is refused.
+pub const TALK_KEYS_REFUSED: &str = "bad_command: ctrl+space is Freefall's own talk key, so a task never presses it";
+
+/// Do `events` hold Ctrl and Space down together (counting the keys the
+/// agent already holds)? Freefall listens on that chord: a task pressing it
+/// would start a recording, or type into whatever has focus.
+pub fn presses_talk_keys(events: &[PlannedEvent], held: &[String]) -> bool {
+    let code = |k: &str| match virtual_key(k) {
+        Ok(Vk::Code(c)) => Some(c),
+        _ => None,
+    };
+    let is_ctrl = |c: u16| matches!(c, 0x11 | 0xA2 | 0xA3);
+    let mut down: Vec<u16> = held.iter().filter_map(|k| code(k)).collect();
+    for e in events {
+        match e {
+            PlannedEvent::KeyDown { key } => {
+                if let Some(c) = code(key) {
+                    down.push(c);
+                }
+                if down.iter().any(|&c| is_ctrl(c)) && down.contains(&0x20) {
+                    return true;
+                }
+            }
+            PlannedEvent::KeyUp { key } => {
+                if let Some(c) = code(key) {
+                    down.retain(|&d| d != c);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
 
 /// The talk keys, named as the macOS app's default (⌃Space).
 pub const KEYS: &str = "Ctrl+Space";
@@ -105,5 +142,33 @@ mod tests {
         assert!(open_error(4).contains("in use"));
         assert!(open_error(99).contains("99"));
         assert!(open_error(32).starts_with("push to talk: "));
+    }
+}
+
+#[cfg(test)]
+mod talk_chord_tests {
+    use super::*;
+
+    fn down(k: &str) -> PlannedEvent {
+        PlannedEvent::KeyDown { key: k.into() }
+    }
+    fn up(k: &str) -> PlannedEvent {
+        PlannedEvent::KeyUp { key: k.into() }
+    }
+
+    #[test]
+    fn ctrl_space_is_never_pressed_by_a_task() {
+        assert!(presses_talk_keys(&[down("ctrl"), down("space")], &[]));
+        assert!(presses_talk_keys(
+            &[down("control"), down("space"), up("space"), up("control")],
+            &[]
+        ));
+        assert!(
+            presses_talk_keys(&[down("space")], &["ctrl".into()]),
+            "ctrl held from an earlier line"
+        );
+        assert!(!presses_talk_keys(&[down("ctrl"), up("ctrl"), down("space")], &[]));
+        assert!(!presses_talk_keys(&[down("ctrl"), down("c"), up("c"), up("ctrl")], &[]));
+        assert!(!presses_talk_keys(&[down("space"), up("space")], &[]));
     }
 }

@@ -18,7 +18,7 @@ use crate::owner;
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
+use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
@@ -81,6 +81,10 @@ fn another_freefall(error: String) -> String {
         error
     }
 }
+
+/// How long after a confirmation pop-up is answered the user's input is
+/// not a takeover: the hand coming off the mouse, the Enter key let go.
+pub const ANSWER_SETTLE: Duration = Duration::from_millis(1500);
 
 /// Answers a confirmation the brain asks for (its summary); true approves.
 /// Without one the session answers by [`ConfirmPolicy`].
@@ -152,6 +156,9 @@ pub struct Client<T: Transport> {
     monitor: Option<UserMonitor>,
     /// Asks the user to approve a step the brain's safety gate holds back.
     confirmer: Option<Confirmer>,
+    /// Until then, the user's input is the hand coming off a confirmation
+    /// pop-up, not a takeover (Esc twice still stops).
+    answered_until: Option<Instant>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -185,6 +192,7 @@ impl<T: Transport> Client<T> {
             stopped: false,
             monitor: None,
             confirmer: None,
+            answered_until: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -466,6 +474,7 @@ impl<T: Transport> Client<T> {
                     if let Some(m) = self.monitor.as_mut() {
                         let _ = m();
                     }
+                    self.answered_until = Some(Instant::now() + ANSWER_SETTLE);
                     yes
                 } else {
                     self.cfg.confirm == ConfirmPolicy::Approve
@@ -665,8 +674,12 @@ impl<T: Transport> Client<T> {
             Some(m) => m(),
             None => return Ok(Decision::Ignore),
         };
+        let settling = self.answered_until.is_some_and(|t| Instant::now() < t);
         let mut strongest = Decision::Ignore;
         for e in events {
+            if settling && !matches!(e.kind, UserEventKind::KeyDown { escape: true }) {
+                continue;
+            }
             match self.on_user_event(e)? {
                 Decision::KillAll => strongest = Decision::KillAll,
                 Decision::Interrupt if strongest == Decision::Ignore => strongest = Decision::Interrupt,

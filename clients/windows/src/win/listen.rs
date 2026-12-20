@@ -189,6 +189,9 @@ pub fn run(a: &Args) -> Result<(), String> {
         beep(Sound::Listening);
 
         let task = listen::task_args(a, &ensured.url);
+        let asked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let notes = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let task_notes = notes.clone();
         let mut lines = Vec::new();
         let ui = Ui {
             consent: Gate::new(
@@ -200,11 +203,23 @@ pub fn run(a: &Args) -> Result<(), String> {
             drive_ask: Box::new(move |_: &str| listen::drive_answer(drive)),
             talk: Some(Box::new(talk) as Box<dyn Talk>),
             step_aside: None,
-            // A step the brain's safety gate holds back: ask in a pop-up.
-            confirm: Some(Box::new(|summary: &str| ask_yes_no(&listen::confirm_question(summary)))),
+            // A step the brain's safety gate holds back: unknown focus alone
+            // passes once acting is allowed; anything else asks, once per task.
+            confirm: Some(Box::new(move |summary: &str| {
+                let yes = match listen::confirm_policy(summary, drive, asked.get()) {
+                    listen::Confirm::Allow => true,
+                    listen::Confirm::Deny => false,
+                    listen::Confirm::Ask => {
+                        asked.set(true);
+                        ask_yes_no(&listen::confirm_question(summary))
+                    }
+                };
+                notes.borrow_mut().push(format!("confirm {yes}: {summary}"));
+                yes
+            })),
         };
         let result = real_with(&task, ensured.owner_token.clone(), |l| lines.push(l), ui);
-        for l in &lines {
+        for l in task_notes.borrow().iter().chain(&lines) {
             log.line(l);
         }
         if let Err(e) = &result {

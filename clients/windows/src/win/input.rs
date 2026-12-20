@@ -290,6 +290,9 @@ impl Input for WinInput {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
+        if crate::talk::presses_talk_keys(events, &self.held.names()) {
+            return Err(crate::talk::TALK_KEYS_REFUSED.into());
+        }
         match mode {
             Mode::Background => background(events, target.ok_or("no_target_app")?),
             Mode::Drive => self.drive(events, target),
