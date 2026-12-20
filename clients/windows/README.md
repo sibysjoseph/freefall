@@ -68,6 +68,21 @@ any app: hold it, say the task, let go. Each press is a new task.
   Nothing is captured or sent while it only waits for the keys.
 - Each task may run 600 s unless `--seconds` says otherwise.
 
+### "Hey Freefall"
+
+Besides Ctrl+Space, the listener wakes on the phrase "Hey Freefall" (also
+"Hey free fall", "Okay Freefall"), recognized on this PC by Windows' own
+offline speech recognizer (Windows.Media.SpeechRecognition with a list
+constraint of only these phrases; nothing it hears leaves the PC). After
+the phrase it plays the listening sound, records what you say next and stops
+after 1.2 s of silence (6 s with no speech: nothing was said; 30 s at most),
+then the brain's speech-to-text (Gemini) transcribes it, as with Ctrl+Space.
+It needs the English speech pack (Settings > Time & language > Speech) and
+the microphone allowed for desktop apps; without them the log says why and
+Ctrl+Space still works. A phrase heard while a task runs is ignored. The
+silence thresholds (`talk::endpoint`) are tuned for a normal desk
+microphone.
+
 The Start menu entry's typed prompt is still there: `freefall.cmd --typed`.
 
 ## Opening apps, folders and web pages

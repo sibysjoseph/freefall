@@ -172,3 +172,132 @@ mod talk_chord_tests {
         assert!(!presses_talk_keys(&[down("space"), up("space")], &[]));
     }
 }
+
+/// Hands-free recording ("Hey Freefall"): no keys to let go of, so the
+/// recording ends when the user stops talking. Levels are the RMS of
+/// PCM16 samples (full scale 32768).
+pub mod endpoint {
+    use freefall_client_core::talk::BYTES_PER_SECOND;
+
+    /// Louder than this is speech.
+    pub const SPEECH_RMS: f64 = 700.0;
+    /// Quieter than this is silence (between the two: keeps the state).
+    pub const SILENCE_RMS: f64 = 400.0;
+    /// This much silence after speech ends the recording.
+    pub const END_SILENCE_MS: u64 = 1200;
+    /// No speech within this long: nothing was said.
+    pub const NO_SPEECH_MS: u64 = 6000;
+    /// The longest hands-free recording.
+    pub const MAX_MS: u64 = 30_000;
+
+    /// Decides when a hands-free recording is over.
+    #[derive(Debug, Default)]
+    pub struct Endpointer {
+        total_ms: u64,
+        silence_ms: u64,
+        spoke: bool,
+    }
+
+    /// RMS of PCM16 little-endian samples.
+    pub fn rms(pcm: &[u8]) -> f64 {
+        let n = pcm.len() / 2;
+        if n == 0 {
+            return 0.0;
+        }
+        let sum: f64 = pcm
+            .chunks_exact(2)
+            .map(|b| {
+                let s = i16::from_le_bytes([b[0], b[1]]) as f64;
+                s * s
+            })
+            .sum();
+        (sum / n as f64).sqrt()
+    }
+
+    impl Endpointer {
+        /// Feed one chunk; true once the recording is over.
+        pub fn push(&mut self, pcm: &[u8]) -> bool {
+            let ms = (pcm.len() as u64 * 1000) / BYTES_PER_SECOND as u64;
+            self.total_ms += ms;
+            let level = rms(pcm);
+            if level >= SPEECH_RMS {
+                self.spoke = true;
+                self.silence_ms = 0;
+            } else if level < SILENCE_RMS {
+                self.silence_ms += ms;
+            }
+            self.done()
+        }
+
+        pub fn done(&self) -> bool {
+            self.total_ms >= MAX_MS
+                || (self.spoke && self.silence_ms >= END_SILENCE_MS)
+                || (!self.spoke && self.total_ms >= NO_SPEECH_MS)
+        }
+
+        /// Whether any speech was heard.
+        pub fn spoke(&self) -> bool {
+            self.spoke
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::talk::BUFFER_BYTES;
+
+        fn chunk(level: i16) -> Vec<u8> {
+            (0..BUFFER_BYTES / 2)
+                .flat_map(|i| (if i % 2 == 0 { level } else { -level }).to_le_bytes())
+                .collect()
+        }
+
+        #[test]
+        fn speech_then_a_pause_ends_the_recording() {
+            let mut e = Endpointer::default();
+            for _ in 0..10 {
+                assert!(!e.push(&chunk(100)), "quiet before speaking is not the end");
+            }
+            for _ in 0..25 {
+                assert!(!e.push(&chunk(3000)));
+            }
+            // A short pause between words keeps recording.
+            for _ in 0..10 {
+                assert!(!e.push(&chunk(100)));
+            }
+            assert!(!e.push(&chunk(3000)));
+            let mut n = 0;
+            while !e.push(&chunk(100)) {
+                n += 1;
+            }
+            assert_eq!((n + 1) * 40, END_SILENCE_MS as usize);
+            assert!(e.spoke());
+        }
+
+        #[test]
+        fn silence_alone_ends_after_the_wait_and_talking_stops_at_the_cap() {
+            let mut e = Endpointer::default();
+            let mut n = 0;
+            while !e.push(&chunk(50)) {
+                n += 1;
+            }
+            assert_eq!((n + 1) * 40, NO_SPEECH_MS as usize);
+            assert!(!e.spoke());
+            let mut e = Endpointer::default();
+            let mut n = 0;
+            while !e.push(&chunk(5000)) {
+                n += 1;
+            }
+            assert_eq!((n + 1) * 40, MAX_MS as usize);
+        }
+
+        #[test]
+        fn rms_of_a_square_wave_is_its_level() {
+            assert!((rms(&chunk(1000)) - 1000.0).abs() < 0.5);
+            assert_eq!(rms(&[]), 0.0);
+        }
+    }
+}
+
+/// The phrases that wake the listener, as Windows' recognizer hears them.
+pub const WAKE_PHRASES: [&str; 3] = ["hey freefall", "hey free fall", "okay freefall"];

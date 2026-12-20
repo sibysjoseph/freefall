@@ -24,14 +24,25 @@ freefall-client-core.workspace = true
 # holds every transitive crate with its checksum). Only the features used.
 # Checked: 0.62.2, published 2025-10-06 by Microsoft (microsoft/windows-rs),
 # MIT OR Apache-2.0, no build script in `windows` itself.
+# The WinRT collection and async types the speech recognizer takes ("Hey
+# Freefall"): already in Cargo.lock as dependencies of `windows` itself
+# (same Microsoft repository), pinned to those exact versions.
+[target.'cfg(windows)'.dependencies.windows-collections]
+version = "=0.3.2"
+
+[target.'cfg(windows)'.dependencies.windows-future]
+version = "=0.3.2"
+
 [target.'cfg(windows)'.dependencies.windows]
 version = "=0.62.2"
 features = [
     "Foundation",
+    "Foundation_Collections",
     "Graphics",
     "Graphics_Capture",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
+    "Media_SpeechRecognition",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",

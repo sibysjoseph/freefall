@@ -40,6 +40,10 @@ pub const ALREADY_LISTENING: &str = "Freefall is already listening: hold Ctrl+Sp
 pub const RUN_VALUE: &str = "Freefall";
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+/// After "Hey Freefall": the listening sound plays this long before the
+/// recording starts, so the task does not begin with it.
+pub const WAKE_SOUND_GAP: std::time::Duration = std::time::Duration::from_millis(450);
+
 /// Each voice task may run this long; Esc twice stops it sooner.
 pub const TASK_SECONDS: u64 = 600;
 
