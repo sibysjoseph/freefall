@@ -1,7 +1,9 @@
 @echo off
 rem Freefall (the Start menu entry): start the bundled brain in its own window
 rem unless one already answers, then ask for tasks and run each one with the
-rem Windows client in its default mode, dry-run: nothing is clicked or typed.
+rem Windows client in drive mode: before each task the client asks, and only
+rem a typed y lets it click and type; Enter alone keeps that task a practice
+rem run (dry-run) that only shows what it would do.
 rem An empty answer takes the task by push to talk instead (--voice): hold
 rem Ctrl+Space, say it, let go, as in the Mac app.
 rem No program of its own: cmd.exe runs this, and the brain runs through
@@ -11,8 +13,9 @@ title Freefall
 set "HERE=%~dp0"
 set "CLIENT=%HERE%bin\freefall-windows.exe"
 
-echo Windows preview: Freefall plans each task and shows what it would do.
-echo It does not click or type yet.
+echo Freefall can click, type and scroll on this PC for you. Before each task it
+echo asks: type y to let it use the mouse and keyboard, or press Enter for a
+echo practice run that only shows what it would do.
 echo.
 
 rem Is a brain answering? --fake: fake backends, so the check installs no
@@ -96,7 +99,8 @@ pause
 exit /b 1
 
 :ready
-echo Freefall is ready. Esc twice stops a task.
+echo Freefall is ready. Esc twice stops a task; any key or click of yours
+echo takes over while it works.
 echo Type a task, or press Enter on an empty line to say it: hold Ctrl+Space,
 echo speak, then let go.
 echo The brain keeps running in its own window; close that window to stop it.
@@ -106,6 +110,7 @@ echo.
 set "TASK="
 set /p "TASK=What should Freefall do? "
 if not defined TASK goto voice
+rem Each task may take up to 10 minutes (--seconds); Esc twice stops it sooner.
 rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
 rem so the task stays one argument.
 setlocal EnableDelayedExpansion
@@ -116,7 +121,7 @@ if not defined BLANK (
   endlocal
   goto voice
 )
-"!CLIENT!" --text "!TASK!"
+"!CLIENT!" --mode drive --seconds 600 --text "!TASK!"
 endlocal
 echo.
 goto ask
@@ -126,6 +131,6 @@ rem Push to talk: the client waits for Ctrl+Space, streams the microphone to
 rem the brain while it is held, and the brain transcribes it. The brain
 rem started above uses a hosted speech-to-text only when one is named
 rem (FREEFALL_STT); the client says how when none is.
-"%CLIENT%" --voice
+"%CLIENT%" --mode drive --seconds 600 --voice
 echo.
 goto ask

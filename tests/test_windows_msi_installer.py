@@ -198,7 +198,7 @@ def test_freefall_brain_cmd_works_by_name_from_path():
         assert needle in CHECK, needle
 
 
-def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
+def test_the_launcher_starts_the_brain_once_and_asks_before_driving():
     assert START.isascii()
     lines = [ln.strip() for ln in START.splitlines() if not ln.strip().lower().startswith(("rem", "echo"))]
     body = "\n".join(lines)
@@ -213,18 +213,19 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     assert '"%CLIENT%" --fake >nul 2>&1 && goto ready' in body
     probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
     assert len(probes) == 2 and all("--fake" in p for p in probes), probes
-    # Says plainly, before anything, that the Windows preview does not act yet.
-    notice = START.index("It does not click or type yet.")
-    assert notice < START.index('"%CLIENT%"') and "plans each task and shows what it would do" in START
+    # Says plainly, before anything, that it acts only after a y for each task.
+    notice = START.index("type y to let it use the mouse and keyboard")
+    assert notice < START.index('"%CLIENT%"') and "practice run that only shows what it would do" in START
     assert 'start "Freefall brain" /min "%HERE%freefall-brain.cmd" --only-named-hosted' in body
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
-    assert '"!CLIENT!" --text "!TASK!"' in body
+    assert '"!CLIENT!" --mode drive --seconds 600 --text "!TASK!"' in body
     # An empty answer takes the task by push to talk (hold Ctrl+Space), not a re-prompt.
     # Only spaces (Ctrl+Space at the prompt types them) is a spoken task, not a blank --text.
     assert 'set "BLANK=!TASK: =!"\nif not defined BLANK (\nendlocal\ngoto voice\n)' in body
-    assert "if not defined TASK goto voice" in body and ':voice\n"%CLIENT%" --voice\ngoto ask' in body
-    assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
+    assert "if not defined TASK goto voice" in body and ':voice\n"%CLIENT%" --mode drive --seconds 600 --voice\ngoto ask' in body
+    # Drive only: the client asks before every task (y acts, Enter is a practice run).
+    assert body.count("--mode drive") == 2 and "--yes" not in body
 
 
 _FAKE_CLIENT = r"""@echo off
