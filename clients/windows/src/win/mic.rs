@@ -98,7 +98,7 @@ struct Recorder {
 }
 
 impl Recorder {
-    fn start() -> Result<Recorder, String> {
+    fn start(count: usize) -> Result<Recorder, String> {
         let (tag, channels, rate, avg, align, bits) = talk::wave_format();
         let format = WAVEFORMATEX {
             wFormatTag: tag,
@@ -116,7 +116,7 @@ impl Recorder {
         if code != MMSYSERR_NOERROR {
             return Err(talk::open_error(code));
         }
-        let buffers = (0..BUFFERS)
+        let buffers = (0..count)
             .map(|_| {
                 let mut b = Buffer {
                     hdr: WAVEHDR::default(),
@@ -130,10 +130,10 @@ impl Recorder {
         let mut r = Recorder {
             handle,
             buffers,
-            queued: VecDeque::with_capacity(BUFFERS),
+            queued: VecDeque::with_capacity(count),
             closed: false,
         };
-        for i in 0..BUFFERS {
+        for i in 0..count {
             // SAFETY: the header and its data live in `r.buffers` until close
             // unprepares them.
             let code = unsafe { waveInPrepareHeader(r.handle, &mut r.buffers[i].hdr, HDR_SIZE) };
@@ -241,6 +241,20 @@ pub struct WinTalk {
     recorder: Option<Recorder>,
     pending: VecDeque<Vec<u8>>,
     released: bool,
+    /// Recording buffers; 0 means [`BUFFERS`].
+    buffers: usize,
+}
+
+impl WinTalk {
+    /// A talk whose recording keeps `buffers` 40 ms buffers queued: the
+    /// background listener presses before the session is up, and what is
+    /// said meanwhile must wait in them (see [`talk::LISTEN_BUFFERS`]).
+    pub fn with_buffers(buffers: usize) -> Self {
+        WinTalk {
+            buffers,
+            ..WinTalk::default()
+        }
+    }
 }
 
 impl Talk for WinTalk {
@@ -249,10 +263,16 @@ impl Talk for WinTalk {
     }
 
     fn wait_press(&mut self, timeout: Duration) -> Result<bool, String> {
+        // Already recording (the background listener saw the press before
+        // the session started): keep that recording.
+        if self.recorder.is_some() && !self.released {
+            return Ok(true);
+        }
         let deadline = Instant::now() + timeout;
         loop {
             if keys_held() {
-                self.recorder = Some(Recorder::start()?);
+                let count = if self.buffers == 0 { BUFFERS } else { self.buffers };
+                self.recorder = Some(Recorder::start(count)?);
                 self.pending.clear();
                 self.released = false;
                 return Ok(true);

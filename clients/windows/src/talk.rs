@@ -14,6 +14,10 @@ pub const KEYS: &str = "Ctrl+Space";
 pub const BUFFER_BYTES: usize = BYTES_PER_SECOND / 25;
 /// Buffers queued with the driver: 320 ms, enough for a busy moment.
 pub const BUFFERS: usize = 8;
+/// Buffers for the background listener (`--listen`): 4 s, so speech said
+/// while the session starts (the brain connects, the first frame goes out)
+/// waits in the driver instead of being lost.
+pub const LISTEN_BUFFERS: usize = 100;
 
 /// `GetAsyncKeyState`: the key is down when the high bit is set.
 pub fn key_down(state: i16) -> bool {

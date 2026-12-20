@@ -13,6 +13,18 @@ title Freefall
 set "HERE=%~dp0"
 set "CLIENT=%HERE%bin\freefall-windows.exe"
 
+rem Voice only (the default): hand over to the background listener and close.
+rem It runs with no console window, starts the brain itself, asks once in a
+rem pop-up whether it may click and type, and takes a task each time
+rem Ctrl+Space is held in any app. Starting it again while it listens offers
+rem to stop it. "freefall.cmd --typed" keeps the typed prompt below.
+if /i "%~1"=="--typed" goto typed
+if not exist "%CLIENT%" goto no_client
+start "Freefall" /min "%CLIENT%" --listen --mode drive
+exit /b 0
+
+:typed
+
 echo Freefall can click, type and scroll on this PC for you. Before each task it
 echo asks: type y to let it use the mouse and keyboard, or press Enter for a
 echo practice run that only shows what it would do.
