@@ -6,11 +6,13 @@ WebSocket like the macOS app does.
 
 ```
 freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..." | --voice]
-                 [--mode dry-run|background|guide] [--private APP] [--seconds N]
+                 [--mode dry-run|background|guide|drive] [--private APP] [--seconds N]
 freefall-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
 
-Dry-run is the default. Full screen is the default capture scope; `--private
+Dry-run is the default. `--mode drive` uses the real mouse and keyboard
+(see "Drive: real clicks and typing" below); the Start menu entry runs every
+task in drive mode and asks first. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
 running instance of that app (pid plus process creation time). Background
 mode needs `--private APP`: it only acts on the bound app, and a full-screen
@@ -105,11 +107,46 @@ has focus: Windows does not pass input meant for an elevated window to a
 non-elevated process's hooks. Click a normal window first, or close the
 terminal running `freefall-windows`. The client says so before the first frame.
 
-Drive mode needs a consent UI the headless binary does not have, so
-`freefall-windows` refuses `--mode drive` today (TODO in
-`clients/core/src/runner.rs`). The drive fixes above are tested with fakes on
-any OS and, on the Windows runner, by `tests/e2e_windows.rs`; none has run on
-a real desktop yet.
+## Drive: real clicks and typing
+
+`--mode drive` lets the agent use the real mouse and keyboard (`SendInput`,
+see "Act, drive" above), as the macOS app does. Before every task the client
+asks in the terminal:
+
+```
+Freefall will use your mouse and keyboard on this PC for this task ...
+Type y and Enter to let it, or press Enter for a practice run that only shows what it would do:
+```
+
+- Only `y` or `yes` lets it act, for that one task. Enter alone (or anything
+  else) runs the task as a practice run (dry-run): it plans and shows what it
+  would do and touches nothing. The answer is never remembered, and `--yes`
+  (which accepts the recipients of the screen) does not answer it.
+- With no terminal to ask (a pipe, a scheduled task), drive is refused.
+- Once the task is taken, the client minimizes its own console window, so
+  the agent neither sees it nor types into it, and restores it when the task
+  ends. The next frame the brain plans from is taken after the minimize.
+- Every safety check of the other modes still holds: Esc twice stops
+  everything and lets go of held keys; any key, click or scroll of yours
+  takes over and the rest of the batch never runs; a key or button you hold
+  (Shift, Ctrl, Alt, Win) refuses the next action; `--private APP` keeps
+  every click and key on that app's windows; the brain's safety gate checks
+  shortcuts and typed text, and the headless client answers no to every
+  confirmation the brain asks for (a risky step is skipped, not done).
+- Only the brain that this launch started (or the Start menu entry
+  started) accepts drive: the client proves it holds the brain's owner
+  token. A brain started some other way refuses the session ("drive
+  requires explicit app consent") unless its config sets `drive_allowed`.
+- `--seconds` still bounds the task (30 s by default); the Start menu entry
+  gives each task 600 s.
+
+The drive fixes are tested with fakes on any OS and, on the Windows runner,
+by `tests/e2e_windows.rs`. Try it on a harmless app first (Notepad), with
+`--private notepad` to keep it on that app:
+
+```powershell
+freefall-windows --mode drive --private notepad --text "type hello world"
+```
 
 The session sends `platform: "windows"` in `session.create`, so the brain plans
 ctrl shortcuts (`cmd` is the Windows key there), the safety gate confirms
@@ -218,14 +255,14 @@ and `freefall-windows` both work by name in a new terminal (public #1105).
 - **What a user sees.** The installer shows the license, its progress and a
   last page that says where Freefall was installed and that it is in the
   Start menu (WiX's UI extension, pinned to the WiX version). The Start menu
-  entry "Freefall" (all users) runs `freefall.cmd`. It first says that the
-  Windows preview plans each task and shows what it would do, and does not
-  click or type yet. It starts the brain in its own minimized window through
+  entry "Freefall" (all users) runs `freefall.cmd`. It first says that
+  Freefall can click and type for you and asks before each task. It starts the brain in its own minimized window through
   `freefall-brain.cmd`, unless a brain already answers. It waits up to a
   minute for the connection check to pass (`freefall-windows --fake` with no
   task: fake backends, so the check installs no input hooks and captures no
-  screen), then asks for tasks and runs each one with `freefall-windows` in
-  dry-run. `cmd.exe` runs both launchers, so no new program ships for them;
+  screen), then asks for tasks and runs each one with `freefall-windows --mode
+  drive --seconds 600`, which asks before each task: `y` acts, Enter alone is
+  a practice run. `cmd.exe` runs both launchers, so no new program ships for them;
   the build writes them with CRLF line ends. Apps and features lists Freefall
   with links to the project and its issues, and removes it.
 - **Package check.** Before installing anything, the `msi` CI job and the

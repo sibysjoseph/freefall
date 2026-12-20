@@ -12,7 +12,9 @@
 //! - input: UIA patterns (Invoke, Toggle, Select, Value, SetFocus) for
 //!   element lines and posted window messages for raw lines in background
 //!   mode, never moving the pointer ([`background`]); SendInput tagged with
-//!   EVENT_TAG only in drive mode, refused while a modifier is held ([`keys`]).
+//!   EVENT_TAG only in drive mode, refused while a modifier is held ([`keys`]);
+//!   drive asks the user before every task and minimizes this console while
+//!   the agent works (`win::console`).
 //! - user monitor: low-level keyboard and mouse hooks; Esc twice stops
 //!   everything, user input takes over ([`hooks`], `win::monitor`).
 //! - push to talk (`--voice`): hold Ctrl+Space and speak; the default
@@ -35,7 +37,7 @@ pub mod winlist;
 #[cfg(windows)]
 pub mod win;
 
-use freefall_client_core::consent::Gate;
+use freefall_client_core::consent::{self, Gate};
 use freefall_client_core::fakes;
 use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
 use freefall_client_core::talk::FakeTalk;
@@ -155,6 +157,9 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
         owner_token,
         talk: a.voice.then(|| Box::new(win::mic::WinTalk::default()) as _),
+        // Drive asks before every task, in this terminal.
+        drive_ask: Some(Box::new(consent::ask_terminal)),
+        step_aside: Some(win::console::step_aside()),
     };
     let result = runner::run_with_output(CLIENT_NAME, a, backends, hooks, output);
     if a.voice {
@@ -171,6 +176,8 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
         consent: Some(Gate::terminal(a.yes)),
         owner_token,
         talk: None,
+        drive_ask: Some(Box::new(consent::ask_terminal)),
+        step_aside: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }

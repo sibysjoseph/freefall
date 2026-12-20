@@ -158,6 +158,9 @@ pub fn run_real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
         consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
         owner_token: None,
         talk: None,
+        // No drive on Linux yet: a drive run is refused with the reason.
+        drive_ask: None,
+        step_aside: None,
     };
     runner::run_with_output(CLIENT_NAME, a, real.backends, hooks, output)
 }
