@@ -110,6 +110,12 @@ rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
 rem so the task stays one argument.
 setlocal EnableDelayedExpansion
 set "TASK=!TASK:"=!"
+rem Only spaces (Ctrl+Space pressed at this prompt types spaces): take it by voice.
+set "BLANK=!TASK: =!"
+if not defined BLANK (
+  endlocal
+  goto voice
+)
 "!CLIENT!" --text "!TASK!"
 endlocal
 echo.
