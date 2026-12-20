@@ -43,9 +43,15 @@ any app: hold it, say the task, let go. Each press is a new task.
   to start with Windows (an HKCU `Run` entry, which Settings > Apps >
   Startup can turn off), and the first task asks the recipients consent as
   every real run does (kept in `~/.freefall/client-consent.json`).
-- **Status.** Windows sounds: the default beep when it starts listening to
-  you, the "asterisk" sound when a task is done, the "critical stop" sound
-  when it stopped or failed. What each task did goes to
+- **Steps the brain holds back.** When the brain's safety gate wants a step
+  confirmed (typing where the focused element is unknown, a risky shortcut),
+  a pop-up names the step: Yes runs it, No skips it. The keys and clicks
+  that answer the pop-up never count as a takeover. Terminal runs still
+  deny every confirmation.
+- **Status.** Windows' own speech sounds from `%WINDIR%\Media`: "Speech On"
+  when it starts listening to you, "Speech Off" when a task is done,
+  "Speech Misrecognition" when it stopped or failed (the system beep if a
+  file is missing). What each task did goes to
   `~/.freefall/listen.log` (started over past 1 MB).
 - **Stopping.** Esc twice stops a task, and any key or click of yours takes
   over, as in every run. Start Freefall again while it listens and it offers
@@ -56,6 +62,18 @@ any app: hold it, say the task, let go. Each press is a new task.
 - Each task may run 600 s unless `--seconds` says otherwise.
 
 The Start menu entry's typed prompt is still there: `freefall.cmd --typed`.
+
+## Opening apps, folders and web pages
+
+`open "Notepad"` (what the brain sends for "open Notepad") works in drive
+and background mode. The client asks the shell first (`ShellExecuteW`):
+an app it knows by name (`notepad`, `mspaint`, `notepad.exe`), a full folder
+path (`C:\Users\me\Downloads`) or an http(s) address. When the shell does
+not know the name (a Store app such as Calculator, a display name with
+spaces), drive mode opens the Start menu, types the name and presses Enter,
+as a person would. Refused: scripts and installers (`.bat`, `.cmd`, `.ps1`,
+`.msi`, ...), any other path, arguments after the name, and shell syntax.
+In Private mode only the bound app may be opened.
 
 ## Push to talk
 

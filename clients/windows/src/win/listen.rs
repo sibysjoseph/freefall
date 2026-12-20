@@ -14,6 +14,7 @@ use freefall_client_core::protocol::Mode;
 use freefall_client_core::runner::Args;
 use freefall_client_core::talk::Talk;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
 use windows::Win32::System::Console::FreeConsole;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::Registry::{
@@ -59,6 +60,14 @@ fn popup(text: &str, style: MESSAGEBOX_STYLE) -> i32 {
 }
 
 fn beep(sound: Sound) {
+    // A Windows speech sound, loud enough to hear over work; the plain
+    // system beep (often "Windows Background") is a fallback.
+    let file = HSTRING::from(listen::sound_file(sound));
+    // SAFETY: the path outlives the call; SND_ASYNC copies what it needs.
+    let played = unsafe { PlaySoundW(&file, None, SND_ASYNC | SND_FILENAME | SND_NODEFAULT) }.as_bool();
+    if played {
+        return;
+    }
     let style = match sound {
         Sound::Listening => MB_OK,
         Sound::Done => MB_ICONASTERISK,
@@ -191,6 +200,8 @@ pub fn run(a: &Args) -> Result<(), String> {
             drive_ask: Box::new(move |_: &str| listen::drive_answer(drive)),
             talk: Some(Box::new(talk) as Box<dyn Talk>),
             step_aside: None,
+            // A step the brain's safety gate holds back: ask in a pop-up.
+            confirm: Some(Box::new(|summary: &str| ask_yes_no(&listen::confirm_question(summary)))),
         };
         let result = real_with(&task, ensured.owner_token.clone(), |l| lines.push(l), ui);
         for l in &lines {

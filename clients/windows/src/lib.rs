@@ -31,6 +31,7 @@ pub mod frame;
 pub mod hooks;
 pub mod keys;
 pub mod listen;
+pub mod open;
 pub mod talk;
 pub mod uia;
 pub mod winlist;
@@ -174,6 +175,8 @@ pub struct Ui {
     pub talk: Option<Box<dyn freefall_client_core::talk::Talk>>,
     /// Moves this process's console out of the way while driving.
     pub step_aside: Option<Box<dyn FnMut(bool)>>,
+    /// Asks about each step the brain wants confirmed; None denies them.
+    pub confirm: Option<freefall_client_core::session::Confirmer>,
 }
 
 #[cfg(windows)]
@@ -185,6 +188,8 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         drive_ask: Box::new(consent::ask_terminal),
         talk: a.voice.then(|| Box::new(win::mic::WinTalk::default()) as _),
         step_aside: Some(win::console::step_aside()),
+        // A terminal run cannot ask while the agent drives: confirmations are denied.
+        confirm: None,
     };
     let result = real_with(a, owner_token, output, ui);
     if a.voice {
@@ -210,6 +215,7 @@ pub fn real_with(a: &Args, owner_token: Option<String>, output: impl FnMut(Strin
         talk: ui.talk,
         drive_ask: Some(ui.drive_ask),
         step_aside: ui.step_aside,
+        confirm: ui.confirm,
     };
     runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
 }
@@ -224,6 +230,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
         talk: None,
         drive_ask: Some(Box::new(consent::ask_terminal)),
         step_aside: None,
+        confirm: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }

@@ -245,6 +245,10 @@ pub struct RunHooks {
     /// (`true`, after the request is taken) and back afterwards (`false`), so
     /// the agent neither sees nor types into it. None: nothing to move.
     pub step_aside: Option<Box<dyn FnMut(bool)>>,
+    /// Asks the user about each step the brain's safety gate wants
+    /// confirmed (the background listener's pop-up). None: every
+    /// confirmation is denied, as a headless client must.
+    pub confirm: Option<crate::session::Confirmer>,
 }
 
 impl RunHooks {
@@ -259,6 +263,7 @@ impl RunHooks {
             talk: None,
             drive_ask: None,
             step_aside: None,
+            confirm: None,
         }
     }
 }
@@ -325,6 +330,9 @@ pub fn run_with_output(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
+    if let Some(confirm) = hooks.confirm.take() {
+        c.set_confirmer(confirm);
+    }
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {

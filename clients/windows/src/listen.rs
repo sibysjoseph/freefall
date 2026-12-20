@@ -123,6 +123,28 @@ pub fn startup_marker() -> Option<PathBuf> {
     Some(freefall_client_core::consent::default_path()?.with_file_name("listen-startup-asked"))
 }
 
+/// The sound file for a moment, from Windows' own media folder.
+pub fn sound_file(sound: Sound) -> String {
+    let windir = std::env::var("WINDIR")
+        .ok()
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| r"C:\Windows".into());
+    let name = match sound {
+        Sound::Listening => "Speech On.wav",
+        Sound::Done => "Speech Off.wav",
+        Sound::Stopped => "Speech Misrecognition.wav",
+    };
+    format!(r"{windir}\Media\{name}")
+}
+
+/// The pop-up for a step the brain wants confirmed.
+pub fn confirm_question(summary: &str) -> String {
+    format!(
+        "Freefall wants to do this next:\n\n{summary}\n\nAllow this step? \
+         No skips it and Freefall stops or finds another way."
+    )
+}
+
 /// The log starts over past this size.
 pub const LOG_MAX_BYTES: u64 = 1 << 20;
 
@@ -172,6 +194,21 @@ mod tests {
             Sound::Stopped
         );
         assert_eq!(end_sound(&Err("task stopped".into()), &[]), Sound::Stopped);
+    }
+
+    #[test]
+    fn sounds_are_windows_speech_sounds() {
+        let on = sound_file(Sound::Listening);
+        assert!(on.ends_with(r"\Media\Speech On.wav"), "{on}");
+        assert!(sound_file(Sound::Done).ends_with("Speech Off.wav"));
+        assert!(sound_file(Sound::Stopped).ends_with("Speech Misrecognition.wav"));
+    }
+
+    #[test]
+    fn a_confirmation_names_the_step() {
+        let q = confirm_question(r#"type "hello" (the focused element is unknown)"#);
+        assert!(q.contains(r#"type "hello" (the focused element is unknown)"#), "{q}");
+        assert!(q.contains("Allow this step?"));
     }
 
     #[test]

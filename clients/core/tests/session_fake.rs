@@ -209,6 +209,40 @@ fn confirmations_are_denied_and_queries_never_read_other_apps() {
 }
 
 #[test]
+fn a_confirmer_asks_the_user_and_its_answer_is_not_a_takeover() {
+    let (mut c, mut brain, _) = session(Mode::DryRun, false);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    c.set_confirmer(Box::new(move |summary: &str| {
+        log.borrow_mut().push(summary.to_string());
+        summary.starts_with("type")
+    }));
+    // The clicks that answered the pop-up are drained, not seen later.
+    let polls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = polls.clone();
+    c.set_user_monitor(Box::new(move || {
+        seen.set(seen.get() + 1);
+        Vec::new()
+    }));
+    for (id, summary, approved) in [
+        ("k1", "type \"hi\" (the focused element is unknown)", true),
+        ("k2", "press shift+delete", false),
+    ] {
+        brain.say(
+            "confirm.request",
+            json!({"confirm_id": id, "cmd_id": "c1", "summary": summary, "countdown_s": 60}),
+        );
+        c.pump(T).unwrap();
+        assert_eq!(
+            brain.expect("confirm.reply"),
+            json!({"confirm_id": id, "approved": approved})
+        );
+    }
+    assert_eq!(asked.borrow().len(), 2);
+    assert!(polls.get() >= 2, "the monitor is drained after each answer");
+}
+
+#[test]
 fn private_background_session_acts_on_the_target_without_the_pointer() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     h.tree.borrow_mut().extend([

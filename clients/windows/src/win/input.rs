@@ -18,14 +18,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
     KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
     PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
+use windows::core::{HSTRING, PCWSTR};
 
 use super::{monitor, probe};
 use crate::background::{self, Msg};
 use crate::keys::{self, EXTRA_INFO, Record};
+use crate::open;
 use crate::winlist;
 
 /// Holds what the agent holds down in drive mode, so the modifier guard
@@ -303,6 +307,45 @@ impl Input for WinInput {
 
     fn let_go(&mut self) -> Result<Vec<String>, String> {
         self.release_with(keys::let_go_records)
+    }
+
+    fn open(&mut self, name: &str, mode: Mode, target: Option<TargetBinding>) -> Result<&'static str, String> {
+        let what = open::classify(name)?;
+        let file = match &what {
+            open::Target::App(app) => open::shell_name(app),
+            open::Target::Web(url) => url.clone(),
+            open::Target::Folder(dir) => {
+                if !std::path::Path::new(dir).is_dir() {
+                    return Err(format!("open: no folder {dir}"));
+                }
+                dir.clone()
+            }
+        };
+        // SAFETY: the strings outlive the call; no owner window. The
+        // result is an error code at 32 and below.
+        let code = unsafe {
+            ShellExecuteW(
+                None,
+                &HSTRING::from("open"),
+                &HSTRING::from(file.as_str()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        }
+        .0 as isize;
+        if code > 32 {
+            return Ok("shell");
+        }
+        // The shell does not know this app by name (a Store app, a display
+        // name with spaces): in drive mode, search for it in the Start menu.
+        match (&what, mode, target) {
+            (open::Target::App(app), Mode::Drive, None) => {
+                self.drive(&open::start_menu_events(app), None)?;
+                Ok("start-menu")
+            }
+            _ => Err(format!("open: Windows could not open {file:?} (code {code})")),
+        }
     }
 }
 
