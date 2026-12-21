@@ -41,6 +41,9 @@ pub struct ClientConfig {
     /// field), as Private mode does for its target. Every pixel of the
     /// screen is sent in full screen anyway; this names what is on it.
     pub front_tables: bool,
+    /// The client starts Claude Code for building work: the brain sends
+    /// those requests as `handoff` events instead of planning them.
+    pub handoff: bool,
 }
 
 impl ClientConfig {
@@ -54,6 +57,7 @@ impl ClientConfig {
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
             front_tables: false,
+            handoff: false,
         }
     }
 }
@@ -181,6 +185,9 @@ pub struct Client<T: Transport> {
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
+    /// Requests the brain handed to Claude Code (`handoff`), for the run to
+    /// start it.
+    pub handoffs: Vec<Handoff>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
@@ -215,6 +222,7 @@ impl<T: Transport> Client<T> {
             answered_until: None,
             log: Vec::new(),
             said: Vec::new(),
+            handoffs: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
             refusals: Vec::new(),
@@ -280,6 +288,9 @@ impl<T: Transport> Client<T> {
         }
         if self.b.input.can_open() {
             capabilities.push(OPEN_CAPABILITY.to_string());
+        }
+        if self.cfg.handoff {
+            capabilities.push(HANDOFF_CAPABILITY.to_string());
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -588,6 +599,7 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
+            BrainEvent::Handoff(h) => self.handoffs.push(h.clone()),
             BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
         }
         Ok(())

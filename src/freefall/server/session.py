@@ -15,7 +15,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant
+from .. import draw, handoff, instant
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
@@ -1111,6 +1111,12 @@ class Session:
                 not self.private_capture or routine.target != self.target_app or (mode or self.mode) == "guide"
             ):
                 raise ValueError("share the routine's target app in an acting mode or dry-run")
+        # Building work and "Claude, ..." go to Claude Code on a client that
+        # can start it (handoff.py): nothing is planned, no screen is sent.
+        if routine is None and key is None and provider is None and user and self.can_hand_off():
+            request = handoff.route(text, auto=bool(getattr(self.cfg, "handoff_auto", True)))
+            if request is not None:
+                return await self.hand_off(text, request)
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
@@ -1148,6 +1154,28 @@ class Session:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
+
+    def can_hand_off(self) -> bool:
+        """The client starts Claude Code itself (capability `handoff`, the
+        Windows listener)."""
+        return "handoff" in self.capabilities and not self.local
+
+    async def hand_off(self, text: str, request: str):
+        """Give the user's words to the client's Claude Code instead of
+        planning them: the task is listed as the user said it and done at
+        once. Only the words go to the client (no frame, no window text);
+        nothing is sent to the planner."""
+        t = self.tasks.add(text, activate=True)
+        self.user_tasks.add(t.id)
+        self.stopped.discard(t.id)
+        self.asked.discard(t.id)
+        if self.telemetry:
+            self.telemetry.event("task_handoff", task_id=t.id)
+        log(f"task #{t.id}: handed to Claude Code")
+        await self.emit("handoff", task_id=t.id, to=handoff.CLAUDE_CODE, text=request)
+        self.tasks.done(t.id)
+        await self.publish_tasks()
+        return self.describe(self.tasks.get(t.id))
 
     def note_frames_held(self, reason):
         """client.state's frames_held: a short reason while the client holds

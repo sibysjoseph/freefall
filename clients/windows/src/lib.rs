@@ -28,6 +28,7 @@
 pub mod background;
 pub mod brain;
 pub mod frame;
+pub mod handoff;
 pub mod hooks;
 pub mod keys;
 pub mod listen;
@@ -177,6 +178,9 @@ pub struct Ui {
     pub step_aside: Option<Box<dyn FnMut(bool)>>,
     /// Asks about each step the brain wants confirmed; None denies them.
     pub confirm: Option<freefall_client_core::session::Confirmer>,
+    /// Starts Claude Code with a request the brain handed over; None: the
+    /// brain plans building work on screen as before.
+    pub handoff: Option<runner::HandoffStart>,
 }
 
 #[cfg(windows)]
@@ -190,6 +194,8 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         step_aside: Some(win::console::step_aside()),
         // A terminal run cannot ask while the agent drives: confirmations are denied.
         confirm: None,
+        // Only the listener hands requests to Claude Code (it asks first).
+        handoff: None,
     };
     let result = real_with(a, owner_token, output, ui);
     if a.voice {
@@ -216,6 +222,7 @@ pub fn real_with(a: &Args, owner_token: Option<String>, output: impl FnMut(Strin
         drive_ask: Some(ui.drive_ask),
         step_aside: ui.step_aside,
         confirm: ui.confirm,
+        handoff: ui.handoff,
     };
     runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
 }
@@ -231,6 +238,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
         drive_ask: Some(Box::new(consent::ask_terminal)),
         step_aside: None,
         confirm: None,
+        handoff: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }

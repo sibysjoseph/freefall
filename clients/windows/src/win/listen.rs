@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::brain;
+use crate::handoff;
 use crate::listen::{self, Sound};
 use crate::talk::LISTEN_BUFFERS;
 use crate::{Ui, disclosure, real_with};
@@ -165,6 +166,10 @@ pub fn run(a: &Args) -> Result<(), String> {
         "window text: not shared (screenshots only)"
     });
 
+    // Building work and "Claude, ..." go to Claude Code: asked the first
+    // time only, then remembered.
+    let claude = ask_handoff(&mut log);
+
     // "Hey Freefall", recognized on this PC; Ctrl+Space works either way.
     super::init()?;
     let wake = match super::wake::Wake::start() {
@@ -250,6 +255,11 @@ pub fn run(a: &Args) -> Result<(), String> {
                 notes.borrow_mut().push(format!("confirm {yes}: {summary}"));
                 yes
             })),
+            handoff: claude.then(|| {
+                Box::new(|h: &freefall_client_core::protocol::Handoff| {
+                    crate::handoff::start(&h.text).inspect_err(|e| show_notice(e))
+                }) as _
+            }),
         };
         let result = real_with(&task, ensured.owner_token.clone(), |l| lines.push(l), ui);
         for l in task_notes.borrow().iter().chain(&lines) {
@@ -260,6 +270,34 @@ pub fn run(a: &Args) -> Result<(), String> {
         }
         beep(listen::end_sound(&result, &lines));
     }
+}
+
+/// Whether requests may go to Claude Code: the remembered answer, else ask
+/// once and remember it (`~/.freefall/claude-handoff`).
+fn ask_handoff(log: &mut Log) -> bool {
+    let marker = handoff::asked_marker();
+    let known = marker
+        .as_ref()
+        .and_then(|m| std::fs::read_to_string(m).ok())
+        .and_then(|t| handoff::remembered(Some(&t)));
+    let yes = known.unwrap_or_else(|| {
+        let yes = ask_yes_no(handoff::FIRST_TIME_QUESTION);
+        if let Some(m) = &marker {
+            let _ = std::fs::write(m, if yes { "yes" } else { "no" });
+        }
+        yes
+    });
+    log.line(if yes {
+        "Claude Code: building work and \"Claude, ...\" requests open Claude Code"
+    } else {
+        "Claude Code: off (every request stays with Freefall)"
+    });
+    yes
+}
+
+/// A notice that is not a question (Claude Code could not start).
+fn show_notice(text: &str) {
+    popup(text, MB_OK | MB_ICONASTERISK);
 }
 
 /// The first time: ask whether to start with Windows (the HKCU Run key).
