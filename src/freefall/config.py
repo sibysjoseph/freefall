@@ -256,6 +256,10 @@ class Config:
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""
+    # Names the speaker may say that speech-to-text would not know (an app
+    # such as "ynoTV"), comma separated, sent with each recording as a
+    # spelling hint (FREEFALL_STT_WORDS). Only to the speech-to-text service.
+    stt_words: str = ""
     partial_every_s: float = 1.0
     # Start transcribing in the pause before push to talk is released (or the
     # VAD closes an utterance), so the transcript is ready sooner

@@ -74,6 +74,22 @@ def normalize_language(code: str | None) -> str:
     return base
 
 
+MAX_WORDS = 30
+MAX_WORD_CHARS = 40
+
+
+def parse_words(words: str | None) -> list[str]:
+    """`stt_words` ("ynoTV, Jurassic Park") as a clean list: trimmed, no
+    duplicates, at most MAX_WORDS names of at most MAX_WORD_CHARS printable
+    characters each (a hint, never a second prompt)."""
+    out: list[str] = []
+    for w in (words or "").split(","):
+        w = " ".join("".join(c for c in w if c.isprintable() and c not in '"\\').split())[:MAX_WORD_CHARS]
+        if w and w not in out:
+            out.append(w)
+    return out[:MAX_WORDS]
+
+
 def language_name(code: str | None) -> str:
     base = normalize_language(code)
     return LANGUAGES.get(base, base)
@@ -121,13 +137,22 @@ KEYLESS_VENDORS = {"openai-compatible"}
 
 
 class OpenAITranscription:
-    def __init__(self, model: str, api_key: str | None, base_url: str, vendor: str = "openai", language: str = ""):
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None,
+        base_url: str,
+        vendor: str = "openai",
+        language: str = "",
+        words: list[str] | None = None,
+    ):
         self.model = model
         self.vendor = vendor
         self.name = f"{vendor}:{model}"
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
+        self.words = list(words or [])
         self.last_ms = 0.0
         self.last_request: dict[str, str] = {}  # form fields of the last call (tests, logs); never the key
 
@@ -135,6 +160,8 @@ class OpenAITranscription:
         data = {"model": self.model, "response_format": "json"}
         if self.language:
             data["language"] = self.language
+        if self.words:
+            data["prompt"] = ", ".join(self.words)  # the transcription API's spelling hint
         return data
 
     @property
@@ -163,19 +190,26 @@ class OpenAITranscription:
 class GeminiTranscription:
     _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
 
-    def __init__(self, model: str, api_key: str | None, base_url: str, language: str = ""):
+    def __init__(
+        self, model: str, api_key: str | None, base_url: str, language: str = "", words: list[str] | None = None
+    ):
         self.model = (model or "gemini-3.5-flash-lite").removeprefix("models/")
         self.name = f"gemini:{self.model}"
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
+        self.words = list(words or [])
         self.last_ms = 0.0
 
     @property
     def prompt(self) -> str:
-        if not self.language:
-            return self._PROMPT
-        return f"The speaker uses {language_name(self.language)}. " + self._PROMPT
+        out = self._PROMPT
+        if self.words:
+            names = ", ".join(f'"{w}"' for w in self.words)
+            out = f"Names the speaker may say, spelled exactly like this: {names}. " + out
+        if self.language:
+            out = f"The speaker uses {language_name(self.language)}. " + out
+        return out
 
     @property
     def key_missing(self) -> bool:
@@ -419,6 +453,7 @@ def voice_stays_local(config: Config) -> bool:
 def make_stt(spec: str, config: Config) -> STT:
     vendor, model = split_spec(spec)
     language = getattr(config, "stt_language", "")
+    words = parse_words(getattr(config, "stt_words", ""))
     if vendor == "fake":
         return FakeSTT(model)
     if vendor == "off":
@@ -426,11 +461,11 @@ def make_stt(spec: str, config: Config) -> STT:
     if vendor == LOCAL_VENDOR:
         return LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language)
     if vendor in {"openai", "groq", "openai-compatible"}:
-        return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language)
+        return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language, words)
     if vendor == "deepseek":
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
     if is_local(spec):
         return LocalTranscription(spec, normalize_language(language))
     if vendor == "gemini":
-        return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
+        return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language, words)
     raise ValueError(f"unknown STT {spec!r}")
