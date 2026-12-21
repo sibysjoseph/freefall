@@ -3,7 +3,7 @@
 //! a cache request scoped to the target's top-level windows) and hands them
 //! here, so the mapping and the privacy rules are tested on any OS.
 
-use freefall_client_core::backend::AxAction;
+use freefall_client_core::backend::{AxAction, FocusRead};
 use freefall_client_core::privacy::{AxNode, TargetBinding};
 use freefall_client_core::protocol::AxElement;
 
@@ -69,6 +69,9 @@ pub mod property {
     /// Windows 10 1809 and later; added to the cache request when the
     /// system knows it (an older one refuses the id).
     pub const IS_DIALOG: i32 = 30174;
+    /// Windows 10 1809 and later, like IS_DIALOG: a page's headings
+    /// (Chromium and Edge set it for h1 to h6 and role="heading").
+    pub const HEADING_LEVEL: i32 = 30173;
 
     pub const CACHED: [i32; 8] = [
         BOUNDING_RECTANGLE,
@@ -84,6 +87,17 @@ pub mod property {
     /// Cached too, each only when the system accepts it: they tell a dialog
     /// (`uia::is_dialog`), and an unknown one reads as "not a dialog".
     pub const DIALOG: [i32; 3] = [CLASS_NAME, WINDOW_IS_MODAL, IS_DIALOG];
+}
+
+/// HeadingLevel_None; HeadingLevel1 to HeadingLevel9 are the 9 ids after it.
+pub const HEADING_LEVEL_NONE: i32 = 80050;
+
+/// A heading: a text element with a HeadingLevel from 1 to 9. Listed as
+/// `heading`, in reading order among the controls, so "the first result"
+/// is the first link under the "Results" heading (idea from OpenUltron's
+/// desktop_control, Apache-2.0).
+pub fn is_heading(control_type: i32, heading_level: i32) -> bool {
+    control_type == control::TEXT && (HEADING_LEVEL_NONE + 1..=HEADING_LEVEL_NONE + 9).contains(&heading_level)
 }
 
 /// The window class of a classic Win32 dialog box (MessageBox, the common
@@ -149,6 +163,8 @@ pub struct UiaElement {
     pub is_dialog: bool,
     /// UIA_WindowIsModalPropertyId.
     pub is_modal: bool,
+    /// UIA_HeadingLevelPropertyId (0 when unknown).
+    pub heading_level: i32,
     pub children: Vec<UiaElement>,
 }
 
@@ -161,7 +177,12 @@ fn non_empty(s: &str) -> Option<String> {
 /// of any other process.
 pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode {
     AxNode {
-        role: role(e.control_type).to_string(),
+        role: if is_heading(e.control_type, e.heading_level) {
+            "heading"
+        } else {
+            role(e.control_type)
+        }
+        .to_string(),
         title: non_empty(&e.name),
         label: non_empty(&e.help_text),
         placeholder: None,
@@ -195,6 +216,38 @@ pub fn frame_rect(screen: [f64; 4], region: [f64; 4], frame: [u32; 2]) -> [i64; 
         (screen[2] * sx).round() as i64,
         (screen[3] * sy).round() as i64,
     ]
+}
+
+/// Longest focused-element title sent in `client.state`.
+pub const MAX_FOCUS_TITLE: usize = 200;
+
+/// The focused element for `client.state.ax_focus`, or None when it may
+/// not be reported: in Private mode only an element of the bound target
+/// (pid and start time), in full screen the front app's. Its name, else
+/// its help text; never its value (a password field is only named).
+pub fn focus_read(
+    control_type: i32,
+    name: &str,
+    help_text: &str,
+    pid: u32,
+    start_time: Option<u64>,
+    target: Option<TargetBinding>,
+) -> Option<FocusRead> {
+    if let Some(t) = target
+        && (pid != t.pid || start_time != Some(t.start_time))
+    {
+        return None;
+    }
+    let title = [name, help_text]
+        .into_iter()
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    Some(FocusRead {
+        role: role(control_type).to_string(),
+        title: title.chars().take(MAX_FOCUS_TITLE).collect(),
+        dialog: None,
+    })
 }
 
 /// The live element the session picked from the table: walked with the same
@@ -313,6 +366,66 @@ pub fn plan_act(e: &UiaElement, action: &AxAction, current: Option<&str>, backgr
 mod tests {
     use super::*;
     use freefall_client_core::privacy::element_table;
+
+    #[test]
+    fn a_text_with_a_heading_level_is_a_heading() {
+        let at = |control_type, heading_level| {
+            to_ax(
+                &UiaElement {
+                    control_type,
+                    heading_level,
+                    name: "Results".into(),
+                    ..Default::default()
+                },
+                &|_| None,
+            )
+            .role
+        };
+        assert_eq!(at(control::TEXT, HEADING_LEVEL_NONE + 2), "heading");
+        assert_eq!(at(control::TEXT, HEADING_LEVEL_NONE), "text", "HeadingLevel_None");
+        assert_eq!(at(control::TEXT, 0), "text", "unknown (an older Windows)");
+        assert_eq!(
+            at(control::BUTTON, HEADING_LEVEL_NONE + 1),
+            "button",
+            "only text is a heading"
+        );
+    }
+
+    #[test]
+    fn focus_is_named_only_for_the_target_and_never_by_value() {
+        let target = TargetBinding { pid: 7, start_time: 70 };
+        let f = focus_read(control::EDIT, "  Search \n mail ", "", 7, Some(70), Some(target)).unwrap();
+        assert_eq!(
+            (f.role.as_str(), f.title.as_str(), f.dialog),
+            ("field", "Search mail", None)
+        );
+        assert_eq!(
+            focus_read(control::EDIT, "x", "", 8, Some(70), Some(target)),
+            None,
+            "another app"
+        );
+        assert_eq!(
+            focus_read(control::EDIT, "x", "", 7, Some(71), Some(target)),
+            None,
+            "a reused pid"
+        );
+        assert_eq!(
+            focus_read(control::EDIT, "x", "", 7, None, Some(target)),
+            None,
+            "an exited app"
+        );
+        // Full screen: the front app's focus, whatever it is.
+        let f = focus_read(control::BUTTON, "", "Delete selected", 9, None, None).unwrap();
+        assert_eq!((f.role.as_str(), f.title.as_str()), ("button", "Delete selected"));
+        let long = "a".repeat(500);
+        assert_eq!(
+            focus_read(control::BUTTON, &long, "", 9, None, None)
+                .unwrap()
+                .title
+                .len(),
+            MAX_FOCUS_TITLE
+        );
+    }
 
     #[test]
     fn a_document_is_not_a_text_field() {

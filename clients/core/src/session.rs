@@ -36,6 +36,11 @@ pub struct ClientConfig {
     /// the owner proof and fails unless the brain proves the same token, so
     /// nothing is captured for a program that only holds the port.
     pub owner_token: Option<String>,
+    /// Full screen only: send the element table of the app whose window is
+    /// in front (its buttons, fields, headings and text, never a password
+    /// field), as Private mode does for its target. Every pixel of the
+    /// screen is sent in full screen anyway; this names what is on it.
+    pub front_tables: bool,
 }
 
 impl ClientConfig {
@@ -48,6 +53,7 @@ impl ClientConfig {
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
+            front_tables: false,
         }
     }
 }
@@ -80,6 +86,16 @@ fn another_freefall(error: String) -> String {
     } else {
         error
     }
+}
+
+/// Full-screen window text (`front_tables`) goes only to Google Gemini, or
+/// nowhere: every hosted service the brain names in `session.created`
+/// (planner, safety check, speech-to-text) must be Google; a brain that
+/// keeps all of them on this computer names none.
+pub fn front_tables_allowed(created: &SessionCreated) -> bool {
+    crate::disclosure::recipients(created, &crate::disclosure::env_base_url)
+        .iter()
+        .all(|r| r == "Google")
 }
 
 /// How long after a confirmation pop-up is answered the user's input is
@@ -139,8 +155,9 @@ pub struct Client<T: Transport> {
     audio_seq: u32,
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
-    tables: VecDeque<(String, Vec<AxElement>)>,
-    last_table: Option<(Vec<AxElement>, [u32; 2])>,
+    /// Recent tables, each with the app instance it lists.
+    tables: VecDeque<(String, TargetBinding, Vec<AxElement>)>,
+    last_table: Option<(TargetBinding, Vec<AxElement>, [u32; 2])>,
     table_serial: u32,
     arbiter: InputArbiter,
     /// Commands not finished yet, the running one first.
@@ -149,6 +166,8 @@ pub struct Client<T: Transport> {
     wake: Option<Instant>,
     /// Results not sent yet.
     finished: Vec<CommandResult>,
+    /// The id of the last command run, for `client.state.ax_focus.after_cmd`.
+    last_cmd: Option<String>,
     stopped: bool,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
@@ -189,6 +208,7 @@ impl<T: Transport> Client<T> {
             queue: VecDeque::new(),
             wake: None,
             finished: Vec::new(),
+            last_cmd: None,
             stopped: false,
             monitor: None,
             confirmer: None,
@@ -219,8 +239,29 @@ impl<T: Transport> Client<T> {
         self.cfg.scope.binding()
     }
 
+    /// The app whose element table is sent: the bound target in Private
+    /// mode; in full screen with `front_tables`, the app in front.
+    fn table_target(&self) -> Option<TargetBinding> {
+        match self.cfg.scope {
+            CaptureScope::Private { .. } => self.binding(),
+            CaptureScope::FullScreen { .. } if self.cfg.front_tables => self.b.input.frontmost(),
+            CaptureScope::FullScreen { .. } => None,
+        }
+    }
+
     /// Send `session.create` and wait for `session.created`.
     pub fn start(&mut self, timeout: Duration) -> Result<SessionCreated, String> {
+        let created = self.create_session(timeout)?;
+        if self.cfg.front_tables && !front_tables_allowed(&created) {
+            self.cfg.front_tables = false;
+            self.log.push(
+                "window text off: the brain sends to a service other than Google Gemini, so it is not shared".into(),
+            );
+        }
+        Ok(created)
+    }
+
+    fn create_session(&mut self, timeout: Duration) -> Result<SessionCreated, String> {
         let mut modes = vec![Mode::DryRun];
         if self.cfg.mode != Mode::DryRun {
             modes.push(self.cfg.mode);
@@ -230,8 +271,12 @@ impl<T: Transport> Client<T> {
             CaptureScope::FullScreen { .. } => None,
         };
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
-        if target_app.is_some() {
-            capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        if target_app.is_some() || self.cfg.front_tables {
+            // Element tables need a bound target, or the front app in full screen.
+            capabilities.push(CAPABILITIES[1].to_string());
+        }
+        if target_app.is_none() && self.cfg.front_tables {
+            capabilities.push(FRONT_CAPABILITY.to_string());
         }
         if self.b.input.can_open() {
             capabilities.push(OPEN_CAPABILITY.to_string());
@@ -386,17 +431,46 @@ impl<T: Transport> Client<T> {
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
-        if let Some(target) = self.binding() {
-            self.send_table(target, seq, plan.region, size)?;
+        match (self.binding(), self.table_target()) {
+            (Some(target), _) => self.send_table(target, seq, plan.region, size)?,
+            // The front app may be gone, elevated or unreadable: that frame
+            // has no table, and the capture goes on.
+            (None, Some(front)) => {
+                if let Err(e) = self.send_table(front, seq, plan.region, size) {
+                    self.log.push(format!("no front table: {e}"));
+                }
+            }
+            (None, None) => {}
         }
+        self.report_state()?;
         Ok(true)
+    }
+
+    /// `client.state` with each frame, from what the backends read now: held
+    /// keys, the pointer, the front app (named only when it is the target)
+    /// and the focused element. Its `after_cmd` is the last command run
+    /// before the read, so the brain knows which lines it reflects. Nothing
+    /// is sent by a backend that cannot read the pointer.
+    fn report_state(&mut self) -> Result<(), String> {
+        let Some(pointer) = self.b.input.pointer() else {
+            return Ok(());
+        };
+        let after_cmd = self.last_cmd.clone();
+        let focus = self.b.ax.focused(self.binding()).map(|f| AxFocus {
+            role: f.role,
+            title: f.title,
+            context: f.dialog,
+            after_cmd: after_cmd.clone(),
+        });
+        let frontmost = self.b.input.frontmost();
+        self.send_state_with(self.b.input.held(), pointer, frontmost, focus)
     }
 
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.b.ax.tree(target, region, size)?;
         let (elements, truncated) = privacy::element_table(&tree, target, size);
-        if self.last_table.as_ref() == Some(&(elements.clone(), size))
-            && let Some((table, _)) = self.tables.back()
+        if self.last_table.as_ref() == Some(&(target, elements.clone(), size))
+            && let Some((table, _, _)) = self.tables.back()
         {
             let table = table.clone();
             return self.send(
@@ -413,11 +487,11 @@ impl<T: Transport> Client<T> {
         }
         self.table_serial += 1;
         let table = format!("t{}", self.table_serial);
-        self.tables.push_back((table.clone(), elements.clone()));
+        self.tables.push_back((table.clone(), target, elements.clone()));
         while self.tables.len() > KEEP_TABLES {
             self.tables.pop_front();
         }
-        self.last_table = Some((elements.clone(), size));
+        self.last_table = Some((target, elements.clone(), size));
         self.send(
             ev::AX_ELEMENTS,
             &AxElements {
@@ -493,7 +567,7 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
+                let (elements, frame) = match (self.table_target(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
@@ -538,6 +612,7 @@ impl<T: Transport> Client<T> {
                 self.wake = None;
             }
             let result = self.execute(&c);
+            self.last_cmd = Some(c.cmd_id.clone());
             self.finished.push(result);
             self.queue.pop_front();
         }
@@ -720,7 +795,9 @@ impl<T: Transport> Client<T> {
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
-        let target = self.binding().ok_or("no_target_app")?;
+        if self.binding().is_none() && !self.cfg.front_tables {
+            return Err("no_target_app".into());
+        }
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
             Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
@@ -729,7 +806,17 @@ impl<T: Transport> Client<T> {
         if n != r.n {
             return Err("bad_command: element id differs from the table reference".into());
         }
-        let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table).ok_or("stale_target")?;
+        // The app the table listed: the bound target, or in full screen the
+        // app that was in front (re-read below, so one that changed is stale).
+        let (_, target, table) = self
+            .tables
+            .iter()
+            .find(|(t, _, _)| *t == r.table)
+            .ok_or("stale_target")?;
+        let target = *target;
+        if self.binding().is_some_and(|b| b != target) {
+            return Err("stale_target".into());
+        }
         let el = table.iter().find(|e| e.n == Some(n)).cloned().ok_or("stale_target")?;
         // Re-read: the element must still be there with the same role, name and frame.
         let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
@@ -838,11 +925,22 @@ impl<T: Transport> Client<T> {
         pointer: Point,
         frontmost: Option<TargetBinding>,
     ) -> Result<(), String> {
+        self.send_state_with(held, pointer, frontmost, None)
+    }
+
+    fn send_state_with(
+        &mut self,
+        held: Vec<String>,
+        pointer: Point,
+        frontmost: Option<TargetBinding>,
+        ax_focus: Option<AxFocus>,
+    ) -> Result<(), String> {
         let state = ClientState {
             held,
             frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
             pointer,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            ax_focus,
         };
         self.send(ev::CLIENT_STATE, &state)
     }

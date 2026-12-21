@@ -41,6 +41,9 @@ pub struct Args {
     /// Keep listening in the background: every press of the talk keys is a
     /// new task (the Windows client's voice-only mode; implies `--voice`).
     pub listen: bool,
+    /// Full screen on Windows: also send the names and text of the window
+    /// in front (never a password field), only to Google Gemini.
+    pub window_text: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -54,6 +57,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         yes: false,
         voice: false,
         listen: false,
+        window_text: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -66,6 +70,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
+            "--window-text" => a.window_text = true,
             "--voice" => a.voice = true,
             "--listen" => {
                 a.listen = true;
@@ -101,7 +106,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--voice] [--listen]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--private NAME] [--seconds N] [--yes] [--voice] [--listen] [--window-text]";
 
 /// The question a real drive run asks before every task. Only `y` or `yes`
 /// lets the agent use the mouse and keyboard; anything else (Enter alone
@@ -308,6 +313,10 @@ pub fn run_with_output(
     let verified = cfg.owner_token.is_some();
     cfg.mode = drive_or_practice(a, &mut hooks, &mut output)?;
     cfg.drive_consent = cfg.mode == Mode::Drive;
+    // Windows, full screen, only when the user said yes to sharing window
+    // text (`--window-text`; the listener asks once when it starts). The
+    // session turns it off again unless the brain sends only to Gemini.
+    cfg.front_tables = a.window_text && a.private.is_none() && cfg.platform.as_deref() == Some("windows");
     let driving = cfg.mode == Mode::Drive && !a.fake;
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.

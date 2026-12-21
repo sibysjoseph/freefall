@@ -43,13 +43,22 @@ any app: hold it, say the task, let go. Each press is a new task.
   to start with Windows (an HKCU `Run` entry, which Settings > Apps >
   Startup can turn off), and the first task asks the recipients consent as
   every real run does (kept in `~/.freefall/client-consent.json`).
+- **Window text, only for Gemini.** After acting is allowed, a second
+  pop-up asks once per listener start whether Freefall may also read the
+  window in front and send its button names, headings and text to Google
+  Gemini with each task (`--window-text`; No by default). Password fields
+  are never read. Even after Yes, nothing is read unless every hosted
+  service the brain names (planner, safety check, speech-to-text) is Google
+  or stays on this PC; otherwise `listen.log` says "window text off".
 - **Steps the brain holds back.** When the brain's safety gate wants a step
   confirmed (typing where the focused element is unknown, a risky shortcut),
   a pop-up names the step: Yes runs it, No skips it. At most one pop-up
   per task; later ones in the same task are skipped. Once acting is
   allowed, a step whose only reason is "the focused element is unknown" runs
-  without asking (this client does not report focus yet, so every typed line
-  would ask). For 1.5 s after a pop-up is answered, input other than Esc is
+  without asking. The client reports the focused element with every frame
+  (`client.state.ax_focus`: role and name, never what is typed in it), so
+  the brain usually knows; it is unknown just after a step moved focus, in
+  an elevated window, or when nothing is focused. For 1.5 s after a pop-up is answered, input other than Esc is
   the hand coming off it, not a takeover. Terminal runs still deny every
   confirmation.
 - **The talk key is Freefall's.** No task may press Ctrl+Space (drive or
@@ -181,6 +190,8 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Capture, full screen | Windows.Graphics.Capture monitor item, D3D11 staging readback, WIC JPEG | `frame.rs` (crop, fit the longer edge to 1920) |
 | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target | `frame.rs` (composite), `winlist.rs` (paint order) |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
+| Focus report | `GetFocusedElement` with each frame: role and name (else help text) for `client.state.ax_focus`, with `GetCursorPos` and the foreground app; in Private mode only when the focused element is the target's (pid and start time); never a value | `uia.rs` (`focus_read`) |
+| Headings | `HeadingLevel` cached (Windows 10 1809+; an older system just has no headings): a text element with level 1 to 9 is listed as `heading`, in reading order among the controls, so "the first result" is the link under the Results heading. A window with more than 150 elements keeps up to 20 text items ("Display is 42") so the brain can see a step worked | `uia.rs` (`is_heading`), core `privacy.rs` (`element_table`) |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
 | Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
 | Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`) |
