@@ -101,6 +101,11 @@ pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
 /// The client runs `open "Name"` lines (apps, folders, web addresses), so
 /// the brain plans them instead of the Start menu.
 pub const OPEN_CAPABILITY: &str = "open";
+/// Full screen: element tables list the app whose window is in front (the
+/// Windows client, once the user allowed window text, and only when the
+/// brain sends to Google Gemini alone). The brain takes `ax.elements` from
+/// such a client without a target app.
+pub const FRONT_CAPABILITY: &str = "ax.front";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -275,6 +280,24 @@ pub struct ClientState {
     pub pointer: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// The focused element of the target app (the frontmost app without a
+    /// target): what Space or Return would press. Never a value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ax_focus: Option<AxFocus>,
+}
+
+/// `client.state.ax_focus`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct AxFocus {
+    pub role: String,
+    /// Its name (else help text); never its value.
+    pub title: String,
+    /// Title and text of the dialog around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    /// cmd_id of the last command the client had run when it read this focus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_cmd: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

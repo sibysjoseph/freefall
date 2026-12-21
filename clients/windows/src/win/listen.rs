@@ -157,6 +157,13 @@ pub fn run(a: &Args) -> Result<(), String> {
     } else {
         "practice runs: voice tasks only plan"
     });
+    // Window text for Gemini, once for this listener, only when it may act.
+    let window_text = drive && ask_yes_no(listen::WINDOW_TEXT_ONCE);
+    log.line(if window_text {
+        "window text: shared with Gemini for every voice task until the listener stops"
+    } else {
+        "window text: not shared (screenshots only)"
+    });
 
     // "Hey Freefall", recognized on this PC; Ctrl+Space works either way.
     super::init()?;
@@ -213,7 +220,8 @@ pub fn run(a: &Args) -> Result<(), String> {
             }
         }
 
-        let task = listen::task_args(a, &ensured.url);
+        let mut task = listen::task_args(a, &ensured.url);
+        task.window_text = window_text;
         let asked = std::rc::Rc::new(std::cell::Cell::new(false));
         let notes = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let task_notes = notes.clone();

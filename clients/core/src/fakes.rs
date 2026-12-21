@@ -6,10 +6,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, FocusRead, Frame, Input};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, DisplayInfo, Mode, Point};
 
 /// 1280x800 JPEG: white, a blue button-sized block in the middle.
 pub const FIXTURE_JPEG: &[u8] = include_bytes!("../fixtures/frame.jpg");
@@ -80,9 +80,16 @@ pub struct FakeAccessibility {
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub reads: Rc<RefCell<Vec<TargetBinding>>>,
+    /// What `focused` answers, and the targets it was asked about.
+    pub focus: Rc<RefCell<Option<FocusRead>>>,
+    pub focus_asks: Rc<RefCell<Vec<Option<TargetBinding>>>>,
 }
 
 impl Accessibility for FakeAccessibility {
+    fn focused(&mut self, target: Option<TargetBinding>) -> Option<FocusRead> {
+        self.focus_asks.borrow_mut().push(target);
+        self.focus.borrow().clone()
+    }
     fn tree(&mut self, target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         Ok(self.tree.borrow().clone())
@@ -108,9 +115,19 @@ pub struct FakeInput {
     /// Every release, with what it let go of.
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
+    /// What `pointer` answers: None (the default) sends no client.state.
+    pub pointer: Rc<RefCell<Option<Point>>>,
+    /// What `frontmost` answers.
+    pub front: Rc<RefCell<Option<TargetBinding>>>,
 }
 
 impl Input for FakeInput {
+    fn pointer(&self) -> Option<Point> {
+        *self.pointer.borrow()
+    }
+    fn frontmost(&self) -> Option<TargetBinding> {
+        *self.front.borrow()
+    }
     fn name(&self) -> &'static str {
         "fake"
     }
@@ -185,6 +202,10 @@ pub struct FakeHandles {
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
     pub alive: Rc<RefCell<HashMap<u32, u64>>>,
+    pub focus: Rc<RefCell<Option<FocusRead>>>,
+    pub focus_asks: Rc<RefCell<Vec<Option<TargetBinding>>>>,
+    pub pointer: Rc<RefCell<Option<Point>>>,
+    pub front: Rc<RefCell<Option<TargetBinding>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -213,6 +234,10 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         released: input.released.clone(),
         fail_after: input.fail_after.clone(),
         alive: probe.alive.clone(),
+        focus: ax.focus.clone(),
+        focus_asks: ax.focus_asks.clone(),
+        pointer: input.pointer.clone(),
+        front: input.front.clone(),
     };
     (
         Backends {

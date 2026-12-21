@@ -28,6 +28,14 @@ pub const DRIVE_ONCE: &str = "Freefall is listening. Hold Ctrl+Space in any app,
      While a task runs, keep your hands off the mouse and keyboard: any key or click of yours takes over, \
      and Esc twice stops everything.";
 
+/// Asked once when the listener starts, after acting was allowed: whether
+/// the window in front may be read and named to the planner. No by default.
+pub const WINDOW_TEXT_ONCE: &str = "Should Freefall also read the window in front and send its button names, \
+     headings and text to Google Gemini with each voice task, until it stops or you sign out?\n\n\
+     Yes: Gemini gets that text with the screenshot, so it can tell which window and box it is in. \
+     Password fields are never read, and nothing is sent if the brain uses any service other than Gemini.\n\
+     No: only the screenshot is sent, as before.";
+
 /// Asked once, the first time the listener starts.
 pub const STARTUP_QUESTION: &str = "Start Freefall voice automatically when you sign in to Windows?\n\n\
      You can turn this off later in Settings > Apps > Startup.";
@@ -153,9 +161,10 @@ pub fn confirm_question(summary: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confirm {
     /// Approved without asking: the user allowed acting for the session and
-    /// the only reason to ask is that the focused element is unknown (the
-    /// Windows client does not report focus yet), which every typed line
-    /// would otherwise ask about.
+    /// the only reason to ask is that the focused element is unknown. The
+    /// client reports focus with every frame (`client.state.ax_focus`), so
+    /// this is left for the moments it cannot (just after a step moved
+    /// focus, an elevated window, nothing focused).
     Allow,
     /// Ask in a pop-up.
     Ask,
