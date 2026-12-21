@@ -90,6 +90,33 @@ def parse_words(words: str | None) -> list[str]:
     return out[:MAX_WORDS]
 
 
+# Speech reaches about -40 dBFS at its loudest even from a quiet speaker; a
+# recording whose loudest 30 ms stays below this held no clear speech.
+HINT_ECHO_DBFS = -42.0
+
+
+def _loudest_dbfs(pcm: bytes, rate: int) -> float:
+    from .vad import rms_dbfs
+
+    step = max(2, int(rate * 0.03) * 2)
+    return max((rms_dbfs(pcm[i : i + step]) for i in range(0, len(pcm), step)), default=-120.0)
+
+
+def _bare(text: str) -> str:
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
+def hint_echo(text: str, words: list[str], pcm: bytes, rate: int) -> bool:
+    """A transcript that is only one of the hinted names, from a recording
+    with no clear speech: the model read the hint back from faint noise
+    (`stt_words`), so it is dropped rather than opening that app."""
+    if not words or not text:
+        return False
+    if _bare(text) not in {_bare(w) for w in words}:
+        return False
+    return _loudest_dbfs(pcm, rate) < HINT_ECHO_DBFS
+
+
 def language_name(code: str | None) -> str:
     base = normalize_language(code)
     return LANGUAGES.get(base, base)
@@ -184,7 +211,8 @@ class OpenAITranscription:
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
-        return (resp.json().get("text") or "").strip()
+        text = (resp.json().get("text") or "").strip()
+        return "" if hint_echo(text, self.words, pcm, rate) else text
 
 
 class GeminiTranscription:
@@ -247,7 +275,8 @@ class GeminiTranscription:
             for part in cand.get("content", {}).get("parts", [])
             if part.get("text") and not part.get("thought")
         ]
-        return "".join(parts).strip()
+        text = "".join(parts).strip()
+        return "" if hint_echo(text, self.words, pcm, rate) else text
 
 
 class LocalURLError(ValueError):
