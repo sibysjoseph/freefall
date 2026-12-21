@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "open", "ax.front"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "open", "ax.front", "handoff"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -76,7 +76,7 @@
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query", "handoff"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -114,7 +114,8 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
-        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
+        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
+        {"if": {"properties": {"type": {"const": "handoff"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Handoff"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -473,6 +474,17 @@
       "type": "object", "required": ["text"], "additionalProperties": false,
       "properties": {"text": {"type": "string"}},
       "examples": [{"text": "This is a dry run."}]
+    },
+    "Handoff": {
+      "x-events": ["handoff"], "x-direction": "brain-to-client",
+      "description": "Only to a client with capability handoff (the Windows listener): the user's request goes to a coding agent the client starts on the user's computer (to: claude-code) instead of the screen agent. Nothing is planned for it and no frame is sent to a model; the task is reported done right after.",
+      "type": "object", "required": ["task_id", "to", "text"], "additionalProperties": false,
+      "properties": {
+        "task_id": {"type": ["integer", "string"]},
+        "to": {"enum": ["claude-code"]},
+        "text": {"type": "string", "minLength": 1, "description": "The request in the user's words, without a leading \"Claude, ...\" or \"ask Claude to\"."}
+      },
+      "examples": [{"task_id": 3, "to": "claude-code", "text": "make a 30 second video about the fireplace footage with calm music"}]
     },
     "TaskUpdated": {
       "x-events": ["task.updated"], "x-direction": "brain-to-client", "x-swift": "TaskUpdated",

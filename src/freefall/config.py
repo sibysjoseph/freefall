@@ -260,6 +260,11 @@ class Config:
     # such as "ynoTV"), comma separated, sent with each recording as a
     # spelling hint (FREEFALL_STT_WORDS). Only to the speech-to-text service.
     stt_words: str = ""
+    # A client that can start Claude Code (capability `handoff`) gets
+    # requests that name Claude ("Claude, make ..."). With this on, building
+    # work goes too without naming it ("make a video about ...", handoff.py);
+    # FREEFALL_HANDOFF_AUTO=0 keeps those with the screen agent.
+    handoff_auto: bool = True
     partial_every_s: float = 1.0
     # Start transcribing in the pause before push to talk is released (or the
     # VAD closes an utterance), so the transcript is ready sooner

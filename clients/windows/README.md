@@ -92,6 +92,43 @@ Ctrl+Space still works. A phrase heard while a task runs is ignored. The
 silence thresholds (`talk::endpoint`) are tuned for a normal desk
 microphone.
 
+### Handing work to Claude Code
+
+Building work goes to Claude Code instead of being done on screen:
+
+- anything that starts with Claude: "Claude, make a short video about my
+  trip", "ask Claude to fix the build", "Claude Code, add captions to the
+  fireplace video" (also as speech-to-text often writes it: "Cloud code",
+  "Clawed");
+- a request to make something Claude Code builds, without naming it:
+  "make a 30 second video about ...", "build me a website for ...",
+  "write a Python script that ...". Requests about what is on screen
+  ("make this video full screen", "click play") and anything that starts
+  with "Freefall, ..." stay with Freefall. `FREEFALL_HANDOFF_AUTO=0` (brain
+  environment) turns this half off; naming Claude still works.
+
+The brain decides from the words alone, before planning: nothing is sent
+to the planner for such a request, and no screenshot or window text goes
+with it. The listener opens a PowerShell window titled "Claude Code (from
+Freefall)" in the work folder and starts `claude` with what you said plus a
+short note (speech-to-text can mishear, so ask before big work; use the
+fitting skills; say where the result is). Keep talking to it in that
+window. The first time the listener starts it asks once whether to hand
+such requests over (`~/.freefall/claude-handoff` remembers yes or no;
+delete it to be asked again).
+
+- **Work folder:** `FREEFALL_CLAUDE_DIR`, else `Documents\Claude` (made on
+  first use).
+- **Permissions:** `FREEFALL_CLAUDE_PERMISSIONS` = `acceptEdits` (default:
+  edits files without asking, asks before commands), `default` (asks before
+  every edit) or `plan`. Skipping permissions is never passed on.
+- **Where `claude` is:** `FREEFALL_CLAUDE`, else `claude.exe` or
+  `claude.cmd` on PATH, in `%USERPROFILE%\.local\bin` or `%APPDATA%\npm`.
+  Without it a pop-up says how to install it.
+- The prompt goes through a file in `~/.freefall` that the new window reads
+  and deletes, never through a command line.
+- Add `Claude` to `FREEFALL_STT_WORDS` so speech-to-text spells it right.
+
 The Start menu entry's typed prompt is still there: `freefall.cmd --typed`.
 
 ## Opening apps, folders and web pages

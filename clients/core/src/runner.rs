@@ -20,7 +20,7 @@ use crate::disclosure;
 use crate::fakes;
 use crate::owner;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
-use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
+use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Handoff, Mode};
 use crate::session::{ANOTHER_FREEFALL, Client, ClientConfig, UserMonitor};
 use crate::talk::{self, Heard, Talk};
 use crate::transport::{Transport, WsTransport};
@@ -156,12 +156,17 @@ fn drive_or_practice(a: &Args, hooks: &mut RunHooks, output: &mut impl FnMut(Str
     }
 }
 
+/// Starts Claude Code with a handed-over request; Ok says what it started.
+pub type HandoffStart = Box<dyn FnMut(&Handoff) -> Result<String, String>>;
+
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
     pid: 4242,
     start_time: 1,
 };
 const TASK_TIMEOUT: &str = "timed out before the task ended";
+/// A `handoff` to a client that never said it could take one.
+const NO_HANDOFF: &str = "the brain handed this request to Claude Code, which this client cannot start";
 /// Brain errors that refuse the request itself: the model has no key, or a
 /// scripted demo model was asked to act outside dry-run.
 const REFUSED_REQUEST: [&str; 2] = ["missing_key", "dry_run_only"];
@@ -254,6 +259,10 @@ pub struct RunHooks {
     /// confirmed (the background listener's pop-up). None: every
     /// confirmation is denied, as a headless client must.
     pub confirm: Option<crate::session::Confirmer>,
+    /// Starts Claude Code with a request the brain handed over (`handoff`)
+    /// and says what it started. Some: the session tells the brain it can
+    /// (capability `handoff`). None: building work is planned on screen.
+    pub handoff: Option<HandoffStart>,
 }
 
 impl RunHooks {
@@ -269,6 +278,7 @@ impl RunHooks {
             drive_ask: None,
             step_aside: None,
             confirm: None,
+            handoff: None,
         }
     }
 }
@@ -316,6 +326,7 @@ pub fn run_with_output(
     // Windows, full screen, only when the user said yes to sharing window
     // text (`--window-text`; the listener asks once when it starts). The
     // session turns it off again unless the brain sends only to Gemini.
+    cfg.handoff = hooks.handoff.is_some();
     cfg.front_tables = a.window_text && a.private.is_none() && cfg.platform.as_deref() == Some("windows");
     let driving = cfg.mode == Mode::Drive && !a.fake;
     if let Some(name) = &a.private {
@@ -401,6 +412,14 @@ pub fn run_with_output(
         }
         Ok(false) => Ok(()), // Esc twice before anything was said
         Err(e) => Err(e),
+    };
+    // Building work the brain handed to Claude Code: start it now.
+    let outcome = match (outcome, c.handoffs.pop()) {
+        (Ok(()), Some(h)) => match hooks.handoff.as_mut() {
+            Some(start) => start(&h).map(|said| output(format!("handoff: {said}"))),
+            None => Err(NO_HANDOFF.into()),
+        },
+        (outcome, _) => outcome,
     };
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
@@ -580,6 +599,8 @@ fn wait_for_task<T: Transport>(
             output(format!("task: {}", t.title));
         }
         match event {
+            // The request went to Claude Code: the run starts it.
+            Some(BrainEvent::Handoff(_)) => return Ok(()),
             Some(BrainEvent::TaskUpdated(t)) => match t.state.as_str() {
                 "done" => return Ok(()),
                 "stopped" => return Err("task stopped".into()),
@@ -1065,6 +1086,43 @@ mod tests {
             let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |_| {});
             assert_eq!(outcome, Err(message.to_string()), "{client} {code}");
         }
+    }
+
+    #[test]
+    fn a_handoff_ends_the_wait_and_says_the_capability() {
+        use crate::protocol::{HANDOFF_CAPABILITY, encode, ev};
+        use crate::transport::{Incoming, mem_pair};
+        use serde_json::{Value, json};
+
+        let (transport, mut brain) = mem_pair();
+        let mut cfg = ClientConfig::new("freefall-windows/0.3");
+        cfg.handoff = true;
+        let mut c = Client::new(cfg, transport, fakes::backends(None).0);
+        let created = json!({"session": "s_1", "brain": "test"});
+        brain
+            .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))
+            .unwrap();
+        c.start(Duration::from_secs(1)).unwrap();
+        let Ok(Some(Incoming::Text(create))) = brain.recv(Duration::from_secs(1)) else {
+            panic!("no session.create");
+        };
+        let create: Value = serde_json::from_str(&create).unwrap();
+        assert!(
+            create["data"]["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(HANDOFF_CAPABILITY)),
+            "{create}"
+        );
+        let h = json!({"task_id": 3, "to": "claude-code", "text": "make a video about the fireplace"});
+        brain.send_text(encode(ev::HANDOFF, Some("s_1"), 1.0, 2, &h)).unwrap();
+        let budget = Duration::from_secs(30);
+        let mut clock = [0, 0, 0].into_iter().map(Duration::from_secs);
+        let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |_| {});
+        assert_eq!(outcome, Ok(()), "no waiting out the budget");
+        assert_eq!(c.handoffs.len(), 1);
+        assert_eq!(c.handoffs[0].text, "make a video about the fireplace");
+        assert_eq!(c.handoffs[0].to, "claude-code");
     }
 
     #[test]

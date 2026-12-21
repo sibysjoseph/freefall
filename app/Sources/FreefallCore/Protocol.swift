@@ -41,6 +41,8 @@ public enum EventType {
     public static let taskUpdated = "task.updated"
     public static let clockReport = "clock.report"
     public static let error = "error"
+    // Only to a client with capability handoff (Windows); the Mac app never asks for it.
+    public static let handoff = "handoff"
 }
 
 /// `{"type", "id", "session", "ts", "data"}`.

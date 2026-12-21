@@ -55,6 +55,9 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
+    /// Only to a client with capability `handoff`: the request goes to
+    /// Claude Code on the user's computer instead of the screen agent.
+    pub const HANDOFF: &str = "handoff";
 }
 
 pub const CLIENT_TO_BRAIN: [&str; 19] = [
@@ -78,7 +81,7 @@ pub const CLIENT_TO_BRAIN: [&str; 19] = [
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 15] = [
+pub const BRAIN_TO_CLIENT: [&str; 16] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -94,6 +97,7 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::LIVE_TRANSCRIPT,
     ev::LIVE_ACTIVITY,
     ev::AX_QUERY,
+    ev::HANDOFF,
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
@@ -101,6 +105,8 @@ pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
 /// The client runs `open "Name"` lines (apps, folders, web addresses), so
 /// the brain plans them instead of the Start menu.
 pub const OPEN_CAPABILITY: &str = "open";
+/// The client starts Claude Code for building work (`handoff` events).
+pub const HANDOFF_CAPABILITY: &str = "handoff";
 /// Full screen: element tables list the app whose window is in front (the
 /// Windows client, once the user allowed window text, and only when the
 /// brain sends to Google Gemini alone). The brain takes `ax.elements` from
@@ -456,6 +462,15 @@ pub struct TaskUpdated {
     pub title: String,
 }
 
+/// `handoff`: the user's request for Claude Code (`to` is "claude-code").
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Handoff {
+    pub task_id: Value,
+    pub to: String,
+    pub text: String,
+}
+
 /// A decoded brain event. Events this skeleton does not act on stay `Other`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrainEvent {
@@ -467,6 +482,7 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    Handoff(Handoff),
     Other(String),
 }
 
@@ -495,6 +511,7 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::HANDOFF => BrainEvent::Handoff(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })
