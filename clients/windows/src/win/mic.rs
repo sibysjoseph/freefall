@@ -243,9 +243,23 @@ pub struct WinTalk {
     released: bool,
     /// Recording buffers; 0 means [`BUFFERS`].
     buffers: usize,
+    /// Hands-free ("Hey Freefall"): records at once and stops when the
+    /// user stops talking instead of when the keys are let go.
+    hands_free: Option<talk::endpoint::Endpointer>,
 }
 
 impl WinTalk {
+    /// A hands-free recording, started now: no keys, it ends after a pause.
+    pub fn hands_free(buffers: usize) -> Result<Self, String> {
+        let mut t = WinTalk {
+            buffers,
+            hands_free: Some(talk::endpoint::Endpointer::default()),
+            ..WinTalk::default()
+        };
+        t.recorder = Some(Recorder::start(buffers)?);
+        Ok(t)
+    }
+
     /// A talk whose recording keeps `buffers` 40 ms buffers queued: the
     /// background listener presses before the session is up, and what is
     /// said meanwhile must wait in them (see [`talk::LISTEN_BUFFERS`]).
@@ -259,7 +273,11 @@ impl WinTalk {
 
 impl Talk for WinTalk {
     fn keys(&self) -> String {
-        talk::KEYS.into()
+        if self.hands_free.is_some() {
+            "Hey Freefall".into()
+        } else {
+            talk::KEYS.into()
+        }
     }
 
     fn wait_press(&mut self, timeout: Duration) -> Result<bool, String> {
@@ -296,6 +314,26 @@ impl Talk for WinTalk {
             let Some(recorder) = self.recorder.as_mut() else {
                 return Ok(Heard::Released);
             };
+            if let Some(end) = self.hands_free.as_mut() {
+                let chunks = recorder.take(true)?;
+                let mut over = false;
+                for c in &chunks {
+                    over |= end.push(c);
+                }
+                self.pending.extend(chunks);
+                if over {
+                    self.pending.extend(recorder.finish());
+                    self.recorder = None;
+                    self.released = true;
+                }
+                if self.pending.is_empty() && !self.released {
+                    if Instant::now() >= deadline {
+                        return Ok(Heard::Nothing);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                continue;
+            }
             if !keys_held() {
                 self.pending.extend(recorder.finish());
                 self.recorder = None;

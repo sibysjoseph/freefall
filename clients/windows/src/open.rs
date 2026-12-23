@@ -72,6 +72,30 @@ pub fn shell_name(app: &str) -> String {
     app.trim().to_string()
 }
 
+/// The shell's own windows: Start, its search and the task view. While one
+/// of them is in front, the app being opened is not.
+pub const SHELL_HOSTS: [&str; 4] = [
+    "searchhost.exe",
+    "startmenuexperiencehost.exe",
+    "shellexperiencehost.exe",
+    "searchapp.exe",
+];
+
+/// Is the window in front, by its executable path, the opened app at last
+/// (not the window that was in front before, not Start or its search)?
+pub fn opened_in_front(front_changed: bool, front_image: Option<&str>) -> bool {
+    let shell = front_image.is_some_and(|p| {
+        let file = p.rsplit(['\\', '/']).next().unwrap_or(p).to_ascii_lowercase();
+        SHELL_HOSTS.contains(&file.as_str())
+    });
+    front_changed && !shell
+}
+
+/// How long `open` waits for the app to come to the front, and the pause
+/// after it does (its window draws and takes keys).
+pub const FRONT_WAIT_MS: u64 = 6000;
+pub const FRONT_SETTLE_MS: u64 = 400;
+
 /// Wait for the Start menu to open, and for its search to find the app.
 pub const START_OPEN_MS: u64 = 700;
 pub const SEARCH_MS: u64 = 900;
@@ -143,6 +167,24 @@ mod tests {
         ] {
             assert!(classify(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn open_waits_for_the_app_not_start_or_its_search() {
+        assert!(opened_in_front(true, Some(r"C:\Windows\System32\notepad.exe")));
+        assert!(
+            !opened_in_front(false, Some(r"C:\Windows\System32\notepad.exe")),
+            "the same window as before"
+        );
+        assert!(!opened_in_front(
+            true,
+            Some(r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe")
+        ));
+        assert!(!opened_in_front(true, Some("StartMenuExperienceHost.exe")));
+        assert!(
+            opened_in_front(true, None),
+            "an elevated app's path cannot be read: still a new window"
+        );
     }
 
     #[test]

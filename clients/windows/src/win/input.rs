@@ -312,7 +312,42 @@ impl Input for WinInput {
         self.release_with(keys::let_go_records)
     }
 
+    fn can_open(&self) -> bool {
+        true
+    }
+
     fn open(&mut self, name: &str, mode: Mode, target: Option<TargetBinding>) -> Result<&'static str, String> {
+        // SAFETY: a plain read.
+        let before = unsafe { GetForegroundWindow() };
+        let via = self.launch(name, mode, target)?;
+        if mode == Mode::Drive {
+            // The next line types into the app: wait until it is in front.
+            wait_front(before);
+        }
+        Ok(via)
+    }
+}
+
+/// Wait until a window other than `before`, and not Start or its search,
+/// is in front (or the wait runs out: the next frame shows what happened).
+fn wait_front(before: HWND) {
+    let deadline = std::time::Instant::now() + Duration::from_millis(open::FRONT_WAIT_MS);
+    while std::time::Instant::now() < deadline {
+        // SAFETY: a plain read; the window's process is only queried.
+        let front = unsafe { GetForegroundWindow() };
+        let image = (!front.0.is_null())
+            .then(|| probe::image_path(probe::pid_of(front)))
+            .flatten();
+        if !front.0.is_null() && open::opened_in_front(front != before, image.as_deref()) {
+            std::thread::sleep(Duration::from_millis(open::FRONT_SETTLE_MS));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+impl WinInput {
+    fn launch(&mut self, name: &str, mode: Mode, target: Option<TargetBinding>) -> Result<&'static str, String> {
         let what = open::classify(name)?;
         let file = match &what {
             open::Target::App(app) => open::shell_name(app),
@@ -347,7 +382,8 @@ impl Input for WinInput {
                 self.drive(&open::start_menu_events(app), None)?;
                 Ok("start-menu")
             }
-            _ => Err(format!("open: Windows could not open {file:?} (code {code})")),
+            // The brain's recovery hint: use the exact name, or another app.
+            _ => Err("open_not_found".into()),
         }
     }
 }

@@ -68,6 +68,21 @@ any app: hold it, say the task, let go. Each press is a new task.
   Nothing is captured or sent while it only waits for the keys.
 - Each task may run 600 s unless `--seconds` says otherwise.
 
+### "Hey Freefall"
+
+Besides Ctrl+Space, the listener wakes on the phrase "Hey Freefall" (also
+"Hey free fall", "Okay Freefall"), recognized on this PC by Windows' own
+offline speech recognizer (Windows.Media.SpeechRecognition with a list
+constraint of only these phrases; nothing it hears leaves the PC). After
+the phrase it plays the listening sound, records what you say next and stops
+after 1.2 s of silence (6 s with no speech: nothing was said; 30 s at most),
+then the brain's speech-to-text (Gemini) transcribes it, as with Ctrl+Space.
+It needs the English speech pack (Settings > Time & language > Speech) and
+the microphone allowed for desktop apps; without them the log says why and
+Ctrl+Space still works. A phrase heard while a task runs is ignored. The
+silence thresholds (`talk::endpoint`) are tuned for a normal desk
+microphone.
+
 The Start menu entry's typed prompt is still there: `freefall.cmd --typed`.
 
 ## Opening apps, folders and web pages
@@ -81,6 +96,29 @@ spaces), drive mode opens the Start menu, types the name and presses Enter,
 as a person would. Refused: scripts and installers (`.bat`, `.cmd`, `.ps1`,
 `.msi`, ...), any other path, arguments after the name, and shell syntax.
 In Private mode only the bound app may be opened.
+
+With capability `open` in `session.create`, the brain's planner prompt
+lists `open "Name"` for this client and tells it never to go through the
+Start menu (through Start, a `type` on the next line landed in the search box
+while the app was still starting). In drive mode `open` answers only once a
+new window other than Start or its search is in front (up to 6 s, then
+0.4 s for it to draw), so the next line types into the app.
+
+### Testing a branch on an installed Freefall
+
+The MSI's brain is a package in its own Python
+(`<install>\brain\python\Lib\site-packages\freefall`), and a client built
+from a branch talks to it: a change on both sides (a capability, a prompt)
+needs the brain replaced too. In an elevated PowerShell, from the checkout:
+
+```powershell
+cargo build --release --manifest-path clients\Cargo.toml -p freefall-windows
+.\clients\windows\packaging\update-brain.ps1 -Client clients\target\release\freefall-windows.exe
+```
+
+It stops Freefall, keeps the shipped brain once as `freefall.before-update`,
+copies `src\freefall` over it and checks that it imports. `-Restore` puts the
+shipped brain back; so does reinstalling the MSI.
 
 ## Push to talk
 

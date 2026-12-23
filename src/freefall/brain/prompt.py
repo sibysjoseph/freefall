@@ -130,6 +130,22 @@ SYSTEM_PROMPT = _platform_prompt()
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+# A Windows client with capability `open` runs `open "Name"` and waits until
+# the app is in front: the model must not go through the Start menu, where
+# the next type lands in the search box when the app is slow to start.
+_WINDOWS_START_LINE = (
+    "- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."
+)
+_WINDOWS_OPEN_LINES = (
+    '- To open an app, a folder or a web page, write open "Name" (open "Notepad", open "Calculator", '
+    'open "https://example.com"). Never use the Start menu or the win key for that: open waits until the app '
+    "is in front, so type into it on the next lines.\n"
+    "- ctrl+l focuses the browser address bar, ctrl+t opens a new tab and alt+tab switches apps."
+)
+WINDOWS_OPEN_COMMAND_LINE = (
+    'open "Name"               (open an app, a folder or an https address and wait until it is in front: '
+    'open "Notepad")\n'
+)
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
@@ -259,6 +275,7 @@ def system_prompt(
     platform: str | None = None,
     language: str = "",
     app_client: bool = False,
+    client_opens: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
 ) -> str:
@@ -285,6 +302,10 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+        )
+    elif app_client and client_opens and not guide and platform == "windows":
+        prompt = prompt.replace(_WINDOWS_START_LINE, _WINDOWS_OPEN_LINES).replace(
+            "wait MS ", WINDOWS_OPEN_COMMAND_LINE + "wait MS ", 1
         )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
