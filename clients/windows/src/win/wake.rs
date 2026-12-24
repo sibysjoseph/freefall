@@ -1,8 +1,8 @@
-//! "Hey Freefall": Windows' own offline speech recognizer
-//! (Windows.Media.SpeechRecognition) listens for the wake phrases only, with
+//! "Maverick": Windows' own offline speech recognizer
+//! (Windows.Media.SpeechRecognition) listens for the wake word only, with
 //! a list constraint, in a continuous session. Nothing it hears leaves the
-//! PC; after the phrase, the listener records the task and the brain's
-//! speech-to-text (Gemini) transcribes it, as with Ctrl+Space.
+//! PC; after the word, the listener records the task and the brain's
+//! speech-to-text (Gemini) transcribes it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +25,7 @@ pub struct Wake {
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
-    move |e| format!("Hey Freefall: {what}: {e}")
+    move |e| format!("Maverick: {what}: {e}")
 }
 
 impl Wake {
@@ -48,7 +48,7 @@ impl Wake {
         let status = compiled.Status().map_err(err("compiling the phrases"))?;
         if status != SpeechRecognitionResultStatus::Success {
             return Err(format!(
-                "Hey Freefall: Windows speech recognition is not ready ({status:?}); \
+                "Maverick: Windows speech recognition is not ready ({status:?}); \
                  add the English speech pack in Settings > Time & language > Speech"
             ));
         }

@@ -173,7 +173,7 @@ mod talk_chord_tests {
     }
 }
 
-/// Hands-free recording ("Hey Freefall"): no keys to let go of, so the
+/// Hands-free recording (after "Maverick"): no keys to let go of, so the
 /// recording ends when the user stops talking. Levels are the RMS of
 /// PCM16 samples (full scale 32768).
 pub mod endpoint {
@@ -299,5 +299,16 @@ pub mod endpoint {
     }
 }
 
-/// The phrases that wake the listener, as Windows' recognizer hears them.
-pub const WAKE_PHRASES: [&str; 3] = ["hey freefall", "hey free fall", "okay freefall"];
+/// The word that wakes the listener, as Windows' recognizer hears it. It is
+/// the only way to start a voice task: no keys.
+pub const WAKE_WORD: &str = "Maverick";
+pub const WAKE_PHRASES: [&str; 1] = ["maverick"];
+
+#[cfg(test)]
+mod wake_word_tests {
+    #[test]
+    fn maverick_is_the_only_wake_word() {
+        assert_eq!(super::WAKE_PHRASES, ["maverick"]);
+        assert_eq!(super::WAKE_WORD.to_lowercase(), super::WAKE_PHRASES[0]);
+    }
+}

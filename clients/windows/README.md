@@ -33,8 +33,9 @@ Esc twice stops everything.
 
 `freefall-windows --listen --mode drive` is voice-only Freefall, and what
 the Start menu entry runs. It closes its console window, starts the bundled
-brain with no window of its own and keeps it, and waits for Ctrl+Space in
-any app: hold it, say the task, let go. Each press is a new task.
+brain with no window of its own and keeps it, and waits for the word
+"Maverick": say it, wait for the sound, say the task. Each "Maverick" is a
+new task. There is no key to press.
 
 - **Asking.** Questions come as Yes/No pop-ups instead of the terminal. When
   it starts it asks once whether it may use the mouse and keyboard. Yes:
@@ -72,23 +73,23 @@ any app: hold it, say the task, let go. Each press is a new task.
 - **Stopping.** Esc twice stops a task, and any key or click of yours takes
   over, as in every run. Start Freefall again while it listens and it offers
   to stop listening.
-- **Recording.** The microphone opens when Ctrl+Space goes down, before the
-  session to the brain is up; 4 s of buffers hold what is said meanwhile.
-  Nothing is captured or sent while it only waits for the keys.
+- **Recording.** The microphone records the task once "Maverick" is heard,
+  before the session to the brain is up; 4 s of buffers hold what is said
+  meanwhile. Nothing is captured or sent while it only waits for the word.
 - Each task may run 600 s unless `--seconds` says otherwise.
 
-### "Hey Freefall"
+### "Maverick"
 
-Besides Ctrl+Space, the listener wakes on the phrase "Hey Freefall" (also
-"Hey free fall", "Okay Freefall"), recognized on this PC by Windows' own
-offline speech recognizer (Windows.Media.SpeechRecognition with a list
-constraint of only these phrases; nothing it hears leaves the PC). After
-the phrase it plays the listening sound, records what you say next and stops
-after 1.2 s of silence (6 s with no speech: nothing was said; 30 s at most),
-then the brain's speech-to-text (Gemini) transcribes it, as with Ctrl+Space.
-It needs the English speech pack (Settings > Time & language > Speech) and
-the microphone allowed for desktop apps; without them the log says why and
-Ctrl+Space still works. A phrase heard while a task runs is ignored. The
+The listener wakes only on the word "Maverick", recognized on this PC by
+Windows' own offline speech recognizer (Windows.Media.SpeechRecognition with
+a list constraint of only that word; nothing it hears leaves the PC). Ctrl+Space
+and "Hey Freefall" no longer start a task. After the word it plays the
+listening sound, records what you say next and stops after 1.2 s of silence
+(6 s with no speech: nothing was said; 30 s at most), then the brain's
+speech-to-text (Gemini) transcribes it. It needs the English speech pack
+(Settings > Time & language > Speech) and the microphone allowed for desktop
+apps; without them the listener cannot take tasks, so it stops and says why
+in a pop-up. The word heard while a task runs is ignored. The
 silence thresholds (`talk::endpoint`) are tuned for a normal desk
 microphone.
 
