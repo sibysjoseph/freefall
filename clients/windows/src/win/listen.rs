@@ -170,18 +170,16 @@ pub fn run(a: &Args) -> Result<(), String> {
     // time only, then remembered.
     let claude = ask_handoff(&mut log);
 
-    // "Hey Freefall", recognized on this PC; Ctrl+Space works either way.
+    // "Maverick", recognized on this PC, is the only way to start a task.
     super::init()?;
-    let wake = match super::wake::Wake::start() {
-        Ok(w) => {
-            log.line("listening for \"Hey Freefall\" (Windows speech recognition, on this PC)");
-            Some(w)
-        }
-        Err(e) => {
-            log.line(&format!("{e}; Ctrl+Space still works"));
-            None
-        }
-    };
+    let wake = super::wake::Wake::start().map_err(|e| {
+        log.line(&e);
+        format!(
+            "{e}\n\nFreefall starts a voice task only when it hears \"Maverick\", \
+             so it cannot listen without Windows speech recognition."
+        )
+    })?;
+    log.line("listening for \"Maverick\" (Windows speech recognition, on this PC)");
 
     let exe = std::env::current_exe().unwrap_or_default();
     let mut kept: Option<brain::Ensured> = None;
@@ -199,30 +197,25 @@ pub fn run(a: &Args) -> Result<(), String> {
         }
         let ensured = kept.as_ref().expect("set above");
 
-        // Wait for "Hey Freefall" or Ctrl+Space, anywhere, or for the stop.
-        // A phrase heard while the last task ran does not count.
-        if let Some(w) = &wake {
-            w.take();
-        }
-        let mut talk = WinTalk::with_buffers(LISTEN_BUFFERS);
+        // Wait for "Maverick", or for the stop. The word heard while the
+        // last task ran does not count.
+        wake.take();
+        let talk;
         loop {
             // SAFETY: an event handle this process owns.
             if unsafe { WaitForSingleObject(stop.0, 0) } == WAIT_OBJECT_0 {
                 log.line("listener stopped");
                 return Ok(());
             }
-            if wake.as_ref().is_some_and(|w| w.take()) {
+            if wake.take() {
                 // The sound first, so the recording does not start with it.
                 beep(Sound::Listening);
                 std::thread::sleep(listen::WAKE_SOUND_GAP);
-                log.line("heard \"Hey Freefall\": recording until you pause");
+                log.line("heard \"Maverick\": recording until you pause");
                 talk = WinTalk::hands_free(LISTEN_BUFFERS)?;
                 break;
             }
-            if talk.wait_press(Duration::from_millis(200))? {
-                beep(Sound::Listening);
-                break;
-            }
+            std::thread::sleep(Duration::from_millis(100));
         }
 
         let mut task = listen::task_args(a, &ensured.url);

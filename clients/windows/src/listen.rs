@@ -21,7 +21,7 @@ use freefall_client_core::runner::{self, Args};
 pub const TITLE: &str = "Freefall";
 
 /// Asked once when the listener starts, before anything is shared.
-pub const DRIVE_ONCE: &str = "Freefall is listening. Hold Ctrl+Space in any app, say what to do, and let go.\n\n\
+pub const DRIVE_ONCE: &str = "Freefall is listening. Say \"Maverick\", wait for the sound, then say what to do.\n\n\
      Should Freefall use your mouse and keyboard to do what you say, until it stops or you sign out?\n\n\
      Yes: every voice task clicks, types and presses keys right away.\n\
      No: every voice task is a practice run that only plans and touches nothing.\n\n\
@@ -41,14 +41,14 @@ pub const STARTUP_QUESTION: &str = "Start Freefall voice automatically when you 
      You can turn this off later in Settings > Apps > Startup.";
 
 /// Asked when Freefall is started while a listener already runs.
-pub const ALREADY_LISTENING: &str = "Freefall is already listening: hold Ctrl+Space in any app and speak.\n\n\
+pub const ALREADY_LISTENING: &str = "Freefall is already listening: say \"Maverick\", then what to do.\n\n\
      Stop Freefall now?";
 
 /// The Run key value name (HKCU\Software\Microsoft\Windows\CurrentVersion\Run).
 pub const RUN_VALUE: &str = "Freefall";
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-/// After "Hey Freefall": the listening sound plays this long before the
+/// After "Maverick": the listening sound plays this long before the
 /// recording starts, so the task does not begin with it.
 pub const WAKE_SOUND_GAP: std::time::Duration = std::time::Duration::from_millis(450);
 

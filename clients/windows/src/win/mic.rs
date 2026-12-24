@@ -243,7 +243,7 @@ pub struct WinTalk {
     released: bool,
     /// Recording buffers; 0 means [`BUFFERS`].
     buffers: usize,
-    /// Hands-free ("Hey Freefall"): records at once and stops when the
+    /// Hands-free (after "Maverick"): records at once and stops when the
     /// user stops talking instead of when the keys are let go.
     hands_free: Option<talk::endpoint::Endpointer>,
 }
@@ -274,7 +274,7 @@ impl WinTalk {
 impl Talk for WinTalk {
     fn keys(&self) -> String {
         if self.hands_free.is_some() {
-            "Hey Freefall".into()
+            talk::WAKE_WORD.into()
         } else {
             talk::KEYS.into()
         }
