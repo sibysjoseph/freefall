@@ -300,15 +300,25 @@ pub mod endpoint {
 }
 
 /// The word that wakes the listener, as Windows' recognizer hears it. It is
-/// the only way to start a voice task: no keys.
+/// the only way to start a voice task: no keys. The longer phrases start
+/// Claude's Quick Write instead ([`crate::quick_write::command`]).
 pub const WAKE_WORD: &str = "Maverick";
-pub const WAKE_PHRASES: [&str; 1] = ["maverick"];
+pub const WAKE_PHRASES: [&str; 4] = [
+    "maverick",
+    "maverick dictate",
+    "maverick quick write",
+    "maverick write for me",
+];
 
 #[cfg(test)]
 mod wake_word_tests {
     #[test]
     fn maverick_is_the_only_wake_word() {
-        assert_eq!(super::WAKE_PHRASES, ["maverick"]);
+        assert!(
+            super::WAKE_PHRASES
+                .iter()
+                .all(|p| p.split(' ').next() == Some("maverick"))
+        );
         assert_eq!(super::WAKE_WORD.to_lowercase(), super::WAKE_PHRASES[0]);
     }
 }

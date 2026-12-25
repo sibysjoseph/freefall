@@ -32,6 +32,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 use crate::brain;
 use crate::handoff;
 use crate::listen::{self, Sound};
+use crate::quick_write::{self, Command, End};
 use crate::talk::LISTEN_BUFFERS;
 use crate::{Ui, disclosure, real_with};
 
@@ -169,6 +170,9 @@ pub fn run(a: &Args) -> Result<(), String> {
     // Building work and "Claude, ..." go to Claude Code: asked the first
     // time only, then remembered.
     let claude = ask_handoff(&mut log);
+    // Claude's Quick Write by voice: asked the first time only. It presses
+    // keys, so practice runs leave it out.
+    let quick = drive && ask_quick_write(&mut log);
 
     // "Maverick", recognized on this PC, is the only way to start a task.
     super::init()?;
@@ -207,7 +211,12 @@ pub fn run(a: &Args) -> Result<(), String> {
                 log.line("listener stopped");
                 return Ok(());
             }
-            if wake.take() {
+            let heard = wake.take();
+            if let Some(command @ (Command::Dictate | Command::WriteForMe)) = heard {
+                dictate(command, quick, &mut log);
+                // What was heard while dictating does not count.
+                wake.take();
+            } else if heard.is_some() {
                 // The sound first, so the recording does not start with it.
                 beep(Sound::Listening);
                 std::thread::sleep(listen::WAKE_SOUND_GAP);
@@ -265,27 +274,72 @@ pub fn run(a: &Args) -> Result<(), String> {
     }
 }
 
-/// Whether requests may go to Claude Code: the remembered answer, else ask
-/// once and remember it (`~/.freefall/claude-handoff`).
-fn ask_handoff(log: &mut Log) -> bool {
-    let marker = handoff::asked_marker();
-    let known = marker
-        .as_ref()
-        .and_then(|m| std::fs::read_to_string(m).ok())
-        .and_then(|t| handoff::remembered(Some(&t)));
-    let yes = known.unwrap_or_else(|| {
-        let yes = ask_yes_no(handoff::FIRST_TIME_QUESTION);
-        if let Some(m) = &marker {
-            let _ = std::fs::write(m, if yes { "yes" } else { "no" });
-        }
-        yes
+/// One Quick Write dictation, with its sounds and log lines (never the words:
+/// Freefall does not know them).
+fn dictate(command: Command, allowed: bool, log: &mut Log) {
+    if !allowed {
+        log.line("heard a Quick Write phrase, but Quick Write by voice is off");
+        beep(Sound::Stopped);
+        return;
+    }
+    log.line(&format!("Quick Write: {command:?}, until you pause"));
+    // The keys go down first, so nothing said after the sound is lost.
+    let ended = super::quick_write::dictate(command, || {
+        std::thread::sleep(listen::WAKE_SOUND_GAP);
+        beep(Sound::Listening);
+        std::thread::sleep(listen::WAKE_SOUND_GAP);
     });
+    match ended {
+        Ok(end) => {
+            log.line(&format!("Quick Write: keys released ({end:?})"));
+            beep(if end == End::NoSpeech {
+                Sound::Stopped
+            } else {
+                Sound::Done
+            });
+        }
+        Err(e) => {
+            log.line(&format!("error: {e}"));
+            beep(Sound::Stopped);
+        }
+    }
+}
+
+/// Whether the listener may start Quick Write.
+fn ask_quick_write(log: &mut Log) -> bool {
+    let yes = ask_once(quick_write::asked_marker(), quick_write::FIRST_TIME_QUESTION);
+    log.line(if yes {
+        "Quick Write: \"Maverick dictate\" and \"Maverick write for me\" start it"
+    } else {
+        "Quick Write: off"
+    });
+    yes
+}
+
+/// Whether requests may go to Claude Code.
+fn ask_handoff(log: &mut Log) -> bool {
+    let yes = ask_once(handoff::asked_marker(), handoff::FIRST_TIME_QUESTION);
     log.line(if yes {
         "Claude Code: building work and \"Claude, ...\" requests open Claude Code"
     } else {
         "Claude Code: off (every request stays with Freefall)"
     });
     yes
+}
+
+/// The answer remembered in `marker`, else ask once and remember it.
+fn ask_once(marker: Option<std::path::PathBuf>, question: &str) -> bool {
+    let known = marker
+        .as_ref()
+        .and_then(|m| std::fs::read_to_string(m).ok())
+        .and_then(|t| handoff::remembered(Some(&t)));
+    known.unwrap_or_else(|| {
+        let yes = ask_yes_no(question);
+        if let Some(m) = &marker {
+            let _ = std::fs::write(m, if yes { "yes" } else { "no" });
+        }
+        yes
+    })
 }
 
 /// A notice that is not a question (Claude Code could not start).

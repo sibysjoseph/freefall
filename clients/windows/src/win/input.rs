@@ -181,7 +181,7 @@ fn input(r: &Record) -> Option<INPUT> {
 }
 
 /// One SendInput call; returns how many records Windows accepted.
-fn send(records: &[Record]) -> usize {
+pub(super) fn send(records: &[Record]) -> usize {
     let inputs: Vec<INPUT> = records.iter().filter_map(input).collect();
     if inputs.is_empty() {
         return records.len();

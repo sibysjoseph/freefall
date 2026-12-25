@@ -60,7 +60,7 @@ fn elevated(process: HANDLE) -> Option<bool> {
 }
 
 /// Whether the window in front belongs to an elevated process.
-fn front_elevated() -> bool {
+pub(super) fn front_elevated() -> bool {
     // SAFETY: plain queries; the process handle is closed below.
     unsafe {
         let mut pid = 0u32;
@@ -89,7 +89,7 @@ struct Buffer {
 const HDR_SIZE: u32 = std::mem::size_of::<WAVEHDR>() as u32;
 
 /// The open microphone. Dropping it stops recording and closes it.
-struct Recorder {
+pub(super) struct Recorder {
     handle: HWAVEIN,
     buffers: Vec<Buffer>,
     /// Buffer indexes in the order they were queued: the driver fills them in that order.
@@ -98,7 +98,7 @@ struct Recorder {
 }
 
 impl Recorder {
-    fn start(count: usize) -> Result<Recorder, String> {
+    pub(super) fn start(count: usize) -> Result<Recorder, String> {
         let (tag, channels, rate, avg, align, bits) = talk::wave_format();
         let format = WAVEFORMATEX {
             wFormatTag: tag,
@@ -169,7 +169,7 @@ impl Recorder {
 
     /// The PCM of every buffer the driver has filled, in order. Each goes
     /// back to the driver unless `requeue` is false.
-    fn take(&mut self, requeue: bool) -> Result<Vec<Vec<u8>>, String> {
+    pub(super) fn take(&mut self, requeue: bool) -> Result<Vec<Vec<u8>>, String> {
         let mut out = Vec::new();
         while let Some(&i) = self.queued.front() {
             let hdr: *const WAVEHDR = &self.buffers[i].hdr;

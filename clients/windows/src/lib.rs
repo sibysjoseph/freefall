@@ -33,6 +33,7 @@ pub mod hooks;
 pub mod keys;
 pub mod listen;
 pub mod open;
+pub mod quick_write;
 pub mod talk;
 pub mod uia;
 pub mod winlist;

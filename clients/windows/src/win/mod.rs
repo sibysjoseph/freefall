@@ -10,6 +10,7 @@ pub mod listen;
 pub mod mic;
 pub mod monitor;
 pub mod probe;
+pub mod quick_write;
 pub mod wake;
 
 use freefall_client_core::backend::Backends;
