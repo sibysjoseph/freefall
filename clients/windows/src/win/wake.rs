@@ -1,11 +1,10 @@
 //! "Maverick": Windows' own offline speech recognizer
-//! (Windows.Media.SpeechRecognition) listens for the wake word only, with
-//! a list constraint, in a continuous session. Nothing it hears leaves the
+//! (Windows.Media.SpeechRecognition) listens for the wake phrases only,
+//! with a list constraint, in a continuous session. Nothing it hears leaves the
 //! PC; after the word, the listener records the task and the brain's
 //! speech-to-text (Gemini) transcribes it.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use windows::Foundation::TypedEventHandler;
 use windows::Media::SpeechRecognition::{
@@ -15,13 +14,14 @@ use windows::Media::SpeechRecognition::{
 use windows::core::HSTRING;
 use windows_collections::IIterable;
 
+use crate::quick_write::{self, Command};
 use crate::talk::WAKE_PHRASES;
 
 /// The running recognizer. Dropping it stops listening for the phrase.
 pub struct Wake {
     recognizer: SpeechRecognizer,
     session: SpeechContinuousRecognitionSession,
-    fired: Arc<AtomicBool>,
+    heard: Arc<Mutex<Option<Command>>>,
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -52,8 +52,8 @@ impl Wake {
                  add the English speech pack in Settings > Time & language > Speech"
             ));
         }
-        let fired = Arc::new(AtomicBool::new(false));
-        let flag = fired.clone();
+        let heard = Arc::new(Mutex::new(None));
+        let slot = heard.clone();
         let session = recognizer.ContinuousRecognitionSession().map_err(err("session"))?;
         session
             .ResultGenerated(&TypedEventHandler::<
@@ -67,8 +67,11 @@ impl Wake {
                         result.Confidence(),
                         Ok(SpeechRecognitionConfidence::High | SpeechRecognitionConfidence::Medium)
                     )
+                    && let Ok(text) = result.Text()
+                    && let Some(command) = quick_write::command(&text.to_string_lossy())
+                    && let Ok(mut slot) = slot.lock()
                 {
-                    flag.store(true, Ordering::SeqCst);
+                    *slot = Some(command);
                 }
                 Ok(())
             }))
@@ -77,13 +80,13 @@ impl Wake {
         Ok(Wake {
             recognizer,
             session,
-            fired,
+            heard,
         })
     }
 
-    /// Whether the phrase was heard since the last call.
-    pub fn take(&self) -> bool {
-        self.fired.swap(false, Ordering::SeqCst)
+    /// The phrase heard since the last call, if any.
+    pub fn take(&self) -> Option<Command> {
+        self.heard.lock().ok()?.take()
     }
 }
 

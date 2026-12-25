@@ -80,9 +80,10 @@ new task. There is no key to press.
 
 ### "Maverick"
 
-The listener wakes only on the word "Maverick", recognized on this PC by
-Windows' own offline speech recognizer (Windows.Media.SpeechRecognition with
-a list constraint of only that word; nothing it hears leaves the PC). Ctrl+Space
+The listener wakes only on the word "Maverick" (and the Quick Write phrases
+below, which start with it), recognized on this PC by Windows' own offline
+speech recognizer (Windows.Media.SpeechRecognition with a list constraint of
+only those phrases; nothing it hears leaves the PC). Ctrl+Space
 and "Hey Freefall" no longer start a task. After the word it plays the
 listening sound, records what you say next and stops after 1.2 s of silence
 (6 s with no speech: nothing was said; 30 s at most), then the brain's
@@ -92,6 +93,32 @@ apps; without them the listener cannot take tasks, so it stops and says why
 in a pop-up. The word heard while a task runs is ignored. The
 silence thresholds (`talk::endpoint`) are tuned for a normal desk
 microphone.
+
+### Dictating with Claude's Quick Write
+
+[Quick Write](https://support.claude.com/en/articles/18981055-use-quick-write-in-claude-desktop)
+is the Claude desktop app's dictation. It has no API: it runs while a key is
+held, so Freefall holds that key for you. Click into a text box, then say it
+in one breath:
+
+- **"Maverick dictate"** (or "Maverick quick write") types what you say next,
+  cleaned up by Claude. Freefall holds Right Ctrl.
+- **"Maverick write for me"** has Claude write what you ask for, or change
+  the text you selected. Freefall holds Right Ctrl + Right Shift.
+
+Speak after the listening sound. The keys go up after 2.5 s of silence, after
+8 s with no speech, just before Quick Write's own two-minute limit, or as
+soon as you press a key, click or scroll. Freefall measures only how loud the
+microphone is meanwhile; the words go from the Claude app to Anthropic, not
+through the brain or Gemini. The first time, the listener asks once whether to
+allow this (`~/.freefall/claude-quick-write` remembers yes or no; delete it to
+be asked again). It presses keys, so it is off when the listener only does
+practice runs.
+
+Quick Write must be on in Claude (Settings > Desktop app > Quick write), with
+its default Windows keys and the app running. It does not type into terminals
+or password fields, and Windows blocks the keys while a window running as
+administrator is in front.
 
 ### Handing work to Claude Code
 
