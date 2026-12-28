@@ -185,6 +185,12 @@ pub struct Client<T: Transport> {
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
+    /// The summary of the last finished task, from its notes.
+    pub summary: Option<String>,
+    /// A `say` line came since the last finished request was reported.
+    pub said_this_task: bool,
+    /// Speaks each reply as it arrives (talk back). None: replies are text only.
+    pub converse: Option<Box<dyn crate::talk::Converse>>,
     /// Requests the brain handed to Claude Code (`handoff`), for the run to
     /// start it.
     pub handoffs: Vec<Handoff>,
@@ -222,6 +228,9 @@ impl<T: Transport> Client<T> {
             answered_until: None,
             log: Vec::new(),
             said: Vec::new(),
+            summary: None,
+            said_this_task: false,
+            converse: None,
             handoffs: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
@@ -546,7 +555,15 @@ impl<T: Transport> Client<T> {
                 }
                 self.labels.push(l.label.clone());
             }
-            BrainEvent::Say(s) => self.said.push(s.text.clone()),
+            BrainEvent::Say(s) => {
+                self.said.push(s.text.clone());
+                self.said_this_task = true;
+                if let Some(v) = self.converse.as_mut()
+                    && !self.stopped
+                {
+                    v.say(&s.text);
+                }
+            }
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
@@ -600,7 +617,12 @@ impl<T: Transport> Client<T> {
                 )?;
             }
             BrainEvent::Handoff(h) => self.handoffs.push(h.clone()),
-            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::TaskUpdated(t) => {
+                if t.state == "done" {
+                    self.summary = t.notes.last().cloned();
+                }
+            }
+            BrainEvent::Other(_) => {}
         }
         Ok(())
     }

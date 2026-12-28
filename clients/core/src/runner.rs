@@ -22,7 +22,7 @@ use crate::owner;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
 use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Handoff, Mode};
 use crate::session::{ANOTHER_FREEFALL, Client, ClientConfig, UserMonitor};
-use crate::talk::{self, Heard, Talk};
+use crate::talk::{self, Converse, Heard, Talk};
 use crate::transport::{Transport, WsTransport};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -263,6 +263,9 @@ pub struct RunHooks {
     /// and says what it started. Some: the session tells the brain it can
     /// (capability `handoff`). None: building work is planned on screen.
     pub handoff: Option<HandoffStart>,
+    /// Talk back for `--voice`: speaks the replies and listens for the next
+    /// request until the user stays quiet. None: one request, text replies.
+    pub converse: Option<Box<dyn Converse>>,
 }
 
 impl RunHooks {
@@ -279,6 +282,7 @@ impl RunHooks {
             step_aside: None,
             confirm: None,
             handoff: None,
+            converse: None,
         }
     }
 }
@@ -353,6 +357,7 @@ pub fn run_with_output(
     if let Some(confirm) = hooks.confirm.take() {
         c.set_confirmer(confirm);
     }
+    c.converse = hooks.converse.take();
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
@@ -413,6 +418,24 @@ pub fn run_with_output(
         Ok(false) => Ok(()), // Esc twice before anything was said
         Err(e) => Err(e),
     };
+    // Talk back: speak the result and take the next request, until the user
+    // stays quiet or a request fails.
+    let mut outcome = outcome;
+    while outcome.is_ok() && c.converse.is_some() && c.handoffs.is_empty() && !c.stopped() {
+        match next_request(&mut c, &mut output) {
+            Ok(true) => {
+                let start = Instant::now();
+                outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed(), &mut output);
+            }
+            Ok(false) => break,
+            Err(e) => outcome = Err(e),
+        }
+    }
+    if c.stopped()
+        && let Some(v) = c.converse.as_mut()
+    {
+        v.hush();
+    }
     // Building work the brain handed to Claude Code: start it now.
     let outcome = match (outcome, c.handoffs.pop()) {
         (Ok(()), Some(h)) => match hooks.handoff.as_mut() {
@@ -451,6 +474,47 @@ pub fn run_with_output(
         output(line);
     }
     outcome
+}
+
+/// The hands-free recording held no speech, so it was not transcribed.
+pub const NOTHING_SAID: &str = "nothing was said";
+
+/// Talk back between two requests: finish speaking the last reply, then
+/// record the next request and send it. `Ok(false)`: the user stayed quiet
+/// or pressed Esc twice, and the conversation is over.
+fn next_request<T: Transport>(c: &mut Client<T>, output: &mut impl FnMut(String)) -> Result<bool, String> {
+    let summary = c.summary.take();
+    let Some(voice) = c.converse.as_mut() else {
+        return Ok(false);
+    };
+    // Every `say` line was spoken as it came. A task that said nothing ends
+    // with its summary instead.
+    if !std::mem::take(&mut c.said_this_task)
+        && let Some(s) = summary.filter(|s| s != "done" && s != "asked")
+    {
+        voice.say(&s);
+        output(format!("said: {s}"));
+    }
+    while c.converse.as_mut().is_some_and(|v| v.speaking()) {
+        c.poll_user()?;
+        if c.stopped() {
+            return Ok(false);
+        }
+        keep_up(c)?;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The screen as it is now: the brain plans the next request from it.
+    c.capture_once()?;
+    let Some(mut talk) = c.converse.as_mut().map(|v| v.listen()).transpose()? else {
+        return Ok(false);
+    };
+    match push_to_talk(c, talk.as_mut(), talk::PRESS_WAIT, output) {
+        Err(e) if e == NOTHING_SAID => {
+            output("conversation over: nothing more was said".into());
+            Ok(false)
+        }
+        other => other,
+    }
 }
 
 /// Wait for the talk keys, stream the microphone while they are held, and
@@ -525,6 +589,9 @@ fn push_to_talk<T: Transport>(
             Heard::Nothing => {}
             Heard::Released => break,
         }
+    }
+    if t.nothing_said() {
+        return Err(NOTHING_SAID.into());
     }
     c.end_audio()?;
     output(format!("sent {:.1} s of speech to the brain", talk::seconds(sent)));

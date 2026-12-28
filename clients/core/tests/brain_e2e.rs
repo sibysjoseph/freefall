@@ -273,6 +273,7 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
         step_aside: None,
         confirm: None,
         handoff: None,
+        converse: None,
         user_events: Box::new(move || {
             polls += 1;
             if polls == 2 { vec![esc(1.0), esc(1.3)] } else { vec![] }
@@ -398,4 +399,72 @@ fn a_brain_this_launch_did_not_start_is_named_unverified() {
             .any(|l| l == &format!("{} at {}", freefall_client_core::runner::NOT_VERIFIED, b.url)),
         "{out:?}"
     );
+}
+
+/// Talk back over a scripted conversation: records what is spoken, answers
+/// `replies` times with a tone, then stays quiet.
+struct FakeConverse {
+    spoken: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    replies: u32,
+}
+
+/// A hands-free recording that heard only a quiet room.
+struct Quiet(freefall_client_core::talk::FakeTalk);
+
+impl freefall_client_core::talk::Talk for Quiet {
+    fn keys(&self) -> String {
+        "nothing".into()
+    }
+    fn wait_press(&mut self, t: Duration) -> Result<bool, String> {
+        self.0.wait_press(t)
+    }
+    fn next(&mut self, t: Duration) -> Result<freefall_client_core::talk::Heard, String> {
+        self.0.next(t)
+    }
+    fn nothing_said(&self) -> bool {
+        true
+    }
+}
+
+impl freefall_client_core::talk::Converse for FakeConverse {
+    fn say(&mut self, text: &str) {
+        self.spoken.borrow_mut().push(text.into());
+    }
+    fn speaking(&mut self) -> bool {
+        false
+    }
+    fn hush(&mut self) {}
+    fn listen(&mut self) -> Result<Box<dyn freefall_client_core::talk::Talk>, String> {
+        let tone = freefall_client_core::talk::FakeTalk::tone();
+        if self.replies == 0 {
+            return Ok(Box::new(Quiet(tone)));
+        }
+        self.replies -= 1;
+        Ok(Box::new(tone))
+    }
+}
+
+#[test]
+fn talk_back_speaks_and_takes_the_next_request_until_the_user_is_quiet() {
+    use freefall_client_core::runner::{RunHooks, parse_args, run_with_output};
+    let Some(brain) = brain() else { return };
+    let a = parse_args(&["--brain".into(), brain.url.clone(), "--voice".into()]).unwrap();
+    let spoken = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let hooks = RunHooks {
+        talk: Some(Box::new(freefall_client_core::talk::FakeTalk::tone())),
+        converse: Some(Box::new(FakeConverse {
+            spoken: spoken.clone(),
+            replies: 1,
+        })),
+        ..RunHooks::fake()
+    };
+    let mut out = Vec::new();
+    let result = run_with_output("freefall-test/0.1", &a, fakes::backends(None).0, hooks, |l| out.push(l));
+    assert_eq!(result, Ok(()), "{out:?}");
+    let count = |p: &str| out.iter().filter(|l| l.starts_with(p)).count();
+    assert_eq!(count("session "), 1, "one session: the brain keeps the conversation");
+    assert_eq!(count("task: "), 2, "{out:?}");
+    assert_eq!(count("sent "), 2, "the silence is not transcribed: {out:?}");
+    assert_eq!(count("conversation over"), 1, "{out:?}");
+    assert_eq!(spoken.borrow().len(), 2, "one reply each: {:?}", spoken.borrow());
 }

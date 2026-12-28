@@ -25,6 +25,8 @@ pub const DRIVE_ONCE: &str = "Freefall is listening. Say \"Maverick\", wait for 
      Should Freefall use your mouse and keyboard to do what you say, until it stops or you sign out?\n\n\
      Yes: every voice task clicks, types and presses keys right away.\n\
      No: every voice task is a practice run that only plans and touches nothing.\n\n\
+     Freefall answers out loud, then listens for a few seconds: answer or ask the next thing right away, \
+     without \"Maverick\". Stay quiet to end the conversation.\n\n\
      While a task runs, keep your hands off the mouse and keyboard: any key or click of yours takes over, \
      and Esc twice stops everything.";
 
@@ -189,6 +191,12 @@ pub fn confirm_policy(summary: &str, drive_allowed: bool, asked_this_task: bool)
     }
 }
 
+/// A log line with the local time it was written.
+pub fn stamped(at: [u16; 6], line: &str) -> String {
+    let [y, mo, d, h, mi, s] = at;
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} {line}")
+}
+
 /// The log starts over past this size.
 pub const LOG_MAX_BYTES: u64 = 1 << 20;
 
@@ -278,6 +286,11 @@ mod tests {
             confirm_policy(r#"type "x (the focused element is unknown)""#, true, false),
             Confirm::Ask
         );
+    }
+
+    #[test]
+    fn log_lines_carry_the_time() {
+        assert_eq!(stamped([2026, 1, 2, 3, 4, 5], "x"), "2026-01-02 03:04:05 x");
     }
 
     #[test]

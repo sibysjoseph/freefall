@@ -460,6 +460,9 @@ pub struct TaskUpdated {
     pub task_id: Value,
     pub state: String,
     pub title: String,
+    /// The task's notes, oldest first: a finished task's last one is its summary.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// `handoff`: the user's request for Claude Code (`to` is "claude-code").

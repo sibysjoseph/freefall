@@ -46,12 +46,31 @@ pub trait Talk {
     /// Stop recording now (the client reached [`MAX_TALK_BYTES`] or the
     /// user pressed Esc twice). Dropping the talk does the same.
     fn stop(&mut self) {}
+    /// The recording ended by itself and held no speech (hands-free only:
+    /// with talk keys the user decides). It is then not transcribed.
+    fn nothing_said(&self) -> bool {
+        false
+    }
     /// Something that keeps the keys from being seen right now, said once
     /// while waiting (on Windows: an app running as administrator is in
     /// front). None when nothing is in the way.
     fn notice(&mut self) -> Option<String> {
         None
     }
+}
+
+/// Talk back: speaks the brain's replies aloud and, once a request is done,
+/// listens again, so the user can answer or ask the next thing in the same
+/// session (the brain keeps what was said before).
+pub trait Converse {
+    /// Queue one line to speak. Never waits for it to be spoken.
+    fn say(&mut self, text: &str);
+    /// Whether a line is still being spoken or queued.
+    fn speaking(&mut self) -> bool;
+    /// Stop speaking now and drop what is queued.
+    fn hush(&mut self);
+    /// The reply was spoken: record what the user says next.
+    fn listen(&mut self) -> Result<Box<dyn Talk>, String>;
 }
 
 /// A scripted talk for `--fake` runs and tests: the keys are "held" at once
