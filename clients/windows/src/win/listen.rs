@@ -272,6 +272,9 @@ pub fn run(a: &Args) -> Result<(), String> {
                 log.line("listener stopped");
                 return Ok(());
             }
+            for note in wake.borrow().notes() {
+                log.line(&note);
+            }
             if let Some(note) = wake.borrow_mut().keep() {
                 log.line(&note);
             }

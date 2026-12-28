@@ -94,9 +94,9 @@ in a pop-up. The word heard while a task runs is ignored. The
 silence thresholds (`talk::endpoint`) are tuned for a normal desk
 microphone.
 
-Windows ends a recognition session after a while without speech. The
-listener asks for a 24 h limit and starts the session again whenever it
-ends, with a line in `listen.log`.
+If Windows ends the recognition session, the listener starts it again.
+`listen.log` says so, says when the microphone first hears sound and speech,
+and notes a "Maverick" that was heard too unsurely to act on.
 
 ### Talk back
 

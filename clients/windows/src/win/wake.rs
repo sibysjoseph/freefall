@@ -12,7 +12,7 @@ use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::SpeechRecognition::{
     SpeechContinuousRecognitionCompletedEventArgs, SpeechContinuousRecognitionResultGeneratedEventArgs,
     SpeechContinuousRecognitionSession, SpeechRecognitionConfidence, SpeechRecognitionListConstraint,
-    SpeechRecognitionResultStatus, SpeechRecognizer,
+    SpeechRecognitionResultStatus, SpeechRecognizer, SpeechRecognizerState, SpeechRecognizerStateChangedEventArgs,
 };
 use windows::core::HSTRING;
 use windows_collections::IIterable;
@@ -28,6 +28,17 @@ pub struct Wake {
     /// Windows ended the session (`Completed`).
     ended: Arc<AtomicBool>,
     retry_at: Option<Instant>,
+    /// For the log: whether the microphone hears anything, and wake phrases
+    /// heard too unsurely to act on.
+    notes: Notes,
+}
+
+type Notes = Arc<Mutex<Vec<String>>>;
+
+fn note(notes: &Notes, line: String) {
+    if let Ok(mut n) = notes.lock() {
+        n.push(line);
+    }
 }
 
 /// Asked of Windows: this much silence before it ends the session. It is
@@ -47,10 +58,6 @@ impl Wake {
     /// speech recognizer for the display language, or the microphone is off
     /// for desktop apps.
     pub fn start() -> Result<Wake, String> {
-        Wake::start_with(Some(SILENCE))
-    }
-
-    fn start_with(silence: Option<TimeSpan>) -> Result<Wake, String> {
         let recognizer = SpeechRecognizer::new().map_err(err("no speech recognizer"))?;
         let phrases: Vec<HSTRING> = WAKE_PHRASES.iter().map(|p| HSTRING::from(*p)).collect();
         let list = SpeechRecognitionListConstraint::Create(&IIterable::<HSTRING>::from(phrases))
@@ -72,6 +79,30 @@ impl Wake {
         }
         let heard = Arc::new(Mutex::new(None));
         let slot = heard.clone();
+        let notes = Notes::default();
+        let unsure = notes.clone();
+        let state = notes.clone();
+        let (sound, speech) = (AtomicBool::new(false), AtomicBool::new(false));
+        // Once each: a silent microphone and an unrecognized voice look the
+        // same otherwise.
+        recognizer
+            .StateChanged(&TypedEventHandler::<
+                SpeechRecognizer,
+                SpeechRecognizerStateChangedEventArgs,
+            >::new(move |_, args| {
+                if let Some(args) = args.as_ref()
+                    && let Ok(now) = args.State()
+                {
+                    if now == SpeechRecognizerState::SoundStarted && !sound.swap(true, Ordering::SeqCst) {
+                        note(&state, "microphone: Windows hears sound".into());
+                    }
+                    if now == SpeechRecognizerState::SpeechDetected && !speech.swap(true, Ordering::SeqCst) {
+                        note(&state, "microphone: Windows hears speech".into());
+                    }
+                }
+                Ok(())
+            }))
+            .map_err(err("state"))?;
         let session = recognizer.ContinuousRecognitionSession().map_err(err("session"))?;
         session
             .ResultGenerated(&TypedEventHandler::<
@@ -81,31 +112,40 @@ impl Wake {
                 if let Some(args) = args.as_ref()
                     && let Ok(result) = args.Result()
                     && result.Status() == Ok(SpeechRecognitionResultStatus::Success)
-                    && matches!(
-                        result.Confidence(),
-                        Ok(SpeechRecognitionConfidence::High | SpeechRecognitionConfidence::Medium)
-                    )
+                    && let Ok(confidence) = result.Confidence()
                     && let Ok(text) = result.Text()
                     && let Some(command) = quick_write::command(&text.to_string_lossy())
-                    && let Ok(mut slot) = slot.lock()
                 {
-                    *slot = Some(command);
+                    if matches!(
+                        confidence,
+                        SpeechRecognitionConfidence::High | SpeechRecognitionConfidence::Medium
+                    ) {
+                        if let Ok(mut slot) = slot.lock() {
+                            *slot = Some(command);
+                        }
+                    } else {
+                        note(
+                            &unsure,
+                            "heard something like \"Maverick\", too unsure to act on".into(),
+                        );
+                    }
                 }
                 Ok(())
             }))
             .map_err(err("session"))?;
-        // Windows ends a session after a while without speech, and nothing
-        // is heard after that: ask for a long while, and see `keep`.
-        if let Some(limit) = silence {
-            let _ = session.SetAutoStopSilenceTimeout(limit);
-        }
+        // Windows may end a session (silence, an error, the microphone
+        // going away), and nothing is heard after that: see `keep`.
+        let _ = session.SetAutoStopSilenceTimeout(SILENCE);
         let ended = Arc::new(AtomicBool::new(false));
         let flag = ended.clone();
+        let over = notes.clone();
         session
             .Completed(&TypedEventHandler::<
                 SpeechContinuousRecognitionSession,
                 SpeechContinuousRecognitionCompletedEventArgs,
-            >::new(move |_, _| {
+            >::new(move |_, args| {
+                let why = args.as_ref().and_then(|a| a.Status().ok());
+                note(&over, format!("Windows ended its speech session ({why:?})"));
                 flag.store(true, Ordering::SeqCst);
                 Ok(())
             }))
@@ -117,7 +157,16 @@ impl Wake {
             heard,
             ended,
             retry_at: None,
+            notes,
         })
+    }
+
+    /// Lines for the log since the last call.
+    pub fn notes(&self) -> Vec<String> {
+        self.notes
+            .lock()
+            .map(|mut n| std::mem::take(&mut *n))
+            .unwrap_or_default()
     }
 
     /// Start listening again if Windows ended the session. Some: a line for
@@ -130,13 +179,13 @@ impl Wake {
         self.ended.store(false, Ordering::SeqCst);
         if self.session.StartAsync().and_then(|op| op.join()).is_ok() {
             self.retry_at = None;
-            return Some("Windows ended its speech session: listening again".into());
+            return Some("listening again".into());
         }
         // This recognizer is spent: a new one.
         match Wake::start() {
             Ok(new) => {
                 *self = new;
-                Some("Windows ended its speech session: listening again with a new recognizer".into())
+                Some("listening again with a new recognizer".into())
             }
             Err(e) => {
                 self.ended.store(true, Ordering::SeqCst);
@@ -165,28 +214,24 @@ mod tests {
     use super::*;
 
     /// Opens the microphone for Windows' own offline recognizer; nothing is
-    /// recorded or sent: `cargo test -p freefall-windows -- --ignored --nocapture ends_by_itself`.
+    /// recorded or sent: `cargo test -p freefall-windows -- --ignored --nocapture ended_session`.
     #[test]
-    #[ignore = "needs a microphone, a speech pack and a quiet minute"]
-    fn a_session_that_ends_by_itself_starts_again() {
+    #[ignore = "needs a microphone and a speech pack"]
+    fn an_ended_session_starts_again() {
         super::super::init().unwrap();
-        let mut wake = Wake::start_with(None).unwrap();
-        let limit = SILENCE;
-        println!(
-            "silence limit accepted: {:?}",
-            wake.session.SetAutoStopSilenceTimeout(limit)
-        );
-        drop(wake);
-        wake = Wake::start_with(None).unwrap();
-        println!("Windows' own limit: {:?}", wake.session.AutoStopSilenceTimeout());
-        let start = Instant::now();
-        while !wake.ended.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(90) {
-            std::thread::sleep(Duration::from_millis(50));
+        let mut wake = Wake::start().unwrap();
+        assert_eq!(wake.keep(), None, "still running");
+        wake.session.StopAsync().and_then(|op| op.join()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !wake.ended.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(wake.ended.load(Ordering::SeqCst), "still listening after 90 s");
-        println!("Windows ended the session after {:?}", start.elapsed());
-        println!("{:?}", wake.keep());
-        std::thread::sleep(Duration::from_secs(1));
-        assert!(!wake.ended.load(Ordering::SeqCst), "listening again");
+        println!("{:?}", wake.notes());
+        let again = wake.keep();
+        println!("{again:?}");
+        assert!(again.is_some_and(|l| l.starts_with("listening again")));
+        std::thread::sleep(Duration::from_secs(3));
+        println!("{:?}, state {:?}", wake.notes(), wake.recognizer.State());
+        assert!(!wake.ended.load(Ordering::SeqCst), "it stays on");
     }
 }
