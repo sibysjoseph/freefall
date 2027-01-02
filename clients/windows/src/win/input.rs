@@ -11,7 +11,7 @@ use std::time::Duration;
 use freefall_client_core::backend::Input;
 use freefall_client_core::plan::{Held, PlannedEvent};
 use freefall_client_core::privacy::TargetBinding;
-use freefall_client_core::protocol::Mode;
+use freefall_client_core::protocol::{Mode, Point};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -302,6 +302,32 @@ impl Input for WinInput {
 
     fn held(&self) -> Vec<String> {
         self.held.names()
+    }
+
+    fn pointer(&self) -> Option<Point> {
+        let mut p = POINT::default();
+        // SAFETY: GetCursorPos writes the cursor position into `p`.
+        unsafe { GetCursorPos(&mut p) }.ok()?;
+        // Physical pixels: the client is per-monitor DPI aware, so these are
+        // the same global points the frames' regions use.
+        Some(Point {
+            x: p.x as f64,
+            y: p.y as f64,
+        })
+    }
+
+    fn frontmost(&self) -> Option<TargetBinding> {
+        // SAFETY: a plain read of the foreground window.
+        let front = unsafe { GetForegroundWindow() };
+        if front.0.is_null() {
+            return None;
+        }
+        // A Store app's frame belongs to the frame host: name the app inside.
+        let (pid, _) = probe::owner_of(front);
+        Some(TargetBinding {
+            pid,
+            start_time: probe::start_time(pid)?,
+        })
     }
 
     fn release_all(&mut self) -> Result<Vec<String>, String> {

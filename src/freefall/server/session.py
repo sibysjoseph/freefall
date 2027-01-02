@@ -871,9 +871,10 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
+                # Only from a client bound to one target app (its tables hold
+                # that app's elements and nothing else, PROTOCOL.md), or one
+                # that lists the app in front in full screen (`ax.front`).
+                if not self.tables_ok():
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
@@ -1005,7 +1006,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if self.tables_ok() else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1437,6 +1438,13 @@ class Session:
             log("Could not record instant command timings")
 
     # ------------------------------------------------------------- live mode
+    def tables_ok(self) -> bool:
+        """Element tables come from this client: a Private-mode client's
+        target app, or (capability `ax.front`, the Windows client in full
+        screen once the user allowed window text) the app in front, whose
+        pixels are sent anyway. Never for an in-process session."""
+        return bool(self.target_app or "ax.front" in self.capabilities) and not self.local
+
     def drive_consent(self, asked) -> bool:
         """A client's drive_consent is a request (public #958): the app that
         started the brain sets it, any other client gets Drive only when the
@@ -1501,7 +1509,7 @@ class Session:
                         grounder = None
                 ax = self.ax_query if "ax.query" in self.capabilities else None
                 decider = get_decider(cfg.decider, cfg)
-                elements = self.elements if self.target_app and not self.local else None
+                elements = self.elements if self.tables_ok() else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
                 await agent.start()

@@ -68,7 +68,7 @@ fn same_events_media_header_and_modes() {
         .collect();
     assert_eq!(s["x-modes"], json!(modes));
     assert_eq!(s["x-endpoint"]["default_url"], json!(DEFAULT_BRAIN_URL));
-    for cap in CAPABILITIES {
+    for cap in CAPABILITIES.into_iter().chain([OPEN_CAPABILITY, FRONT_CAPABILITY]) {
         assert!(s["x-capabilities"].as_array().unwrap().contains(&json!(cap)));
     }
 }
@@ -160,6 +160,12 @@ fn client_payloads_fit_the_spec() {
             frontmost_app: None,
             pointer: Point { x: 1.0, y: 2.0 },
             drive_consent: Some(false),
+            ax_focus: Some(AxFocus {
+                role: "field".into(),
+                title: "Search".into(),
+                context: Some("Find".into()),
+                after_cmd: Some("c_1".into()),
+            }),
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };

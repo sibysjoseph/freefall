@@ -13,19 +13,19 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
-use freefall_client_core::backend::{Accessibility, AxAction};
+use freefall_client_core::backend::{Accessibility, AxAction, FocusRead};
 use freefall_client_core::privacy::{AxNode, TargetBinding};
 use freefall_client_core::protocol::AxElement;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
-    UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId,
-    UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID,
-    UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
-    UIA_WindowIsModalPropertyId,
+    CUIAutomation, HeadingLevel_None, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree,
+    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_HeadingLevelPropertyId, UIA_HelpTextPropertyId, UIA_InvokePatternId,
+    UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId,
+    UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
+    UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
 };
 use windows::core::BSTR;
 
@@ -46,6 +46,8 @@ const _: () = {
     assert!(UIA_ClassNamePropertyId.0 == property::CLASS_NAME);
     assert!(UIA_WindowIsModalPropertyId.0 == property::WINDOW_IS_MODAL);
     assert!(UIA_IsDialogPropertyId.0 == property::IS_DIALOG);
+    assert!(UIA_HeadingLevelPropertyId.0 == property::HEADING_LEVEL);
+    assert!(HeadingLevel_None.0 == uia::HEADING_LEVEL_NONE);
 };
 
 /// Bounds of one read, so a huge app cannot stall the session.
@@ -64,6 +66,16 @@ unsafe fn cached_bool(e: &IUIAutomationElement, id: i32) -> bool {
         .ok()
         .and_then(|v| bool::try_from(&v).ok())
         .unwrap_or(false)
+}
+
+/// A cached integer property; 0 when it is not cached, not supported or not
+/// an integer.
+unsafe fn cached_i32(e: &IUIAutomationElement, id: i32) -> i32 {
+    // SAFETY: a cached read on an element from this thread's UIA client.
+    unsafe { e.GetCachedPropertyValue(UIA_PROPERTY_ID(id)) }
+        .ok()
+        .and_then(|v| i32::try_from(&v).ok())
+        .unwrap_or(0)
 }
 
 pub struct WinAx {
@@ -90,6 +102,8 @@ impl WinAx {
                 // An older system refuses IsDialog: the others still tell a dialog.
                 let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
             }
+            // An older system refuses HeadingLevel too: then no headings.
+            let _ = cache.AddProperty(UIA_PROPERTY_ID(property::HEADING_LEVEL));
             cache.SetTreeScope(TreeScope_Subtree).map_err(err("tree scope"))?;
             cache
                 .SetTreeFilter(&uia.ControlViewCondition().map_err(err("control view"))?)
@@ -123,6 +137,7 @@ impl WinAx {
                 class_name: e.CachedClassName().map(|s| s.to_string()).unwrap_or_default(),
                 is_dialog: cached_bool(e, property::IS_DIALOG),
                 is_modal: cached_bool(e, property::WINDOW_IS_MODAL),
+                heading_level: cached_i32(e, property::HEADING_LEVEL),
                 // Screen rect for now; mapped to frame pixels by `tree`.
                 rect: [
                     r.left as i64,
@@ -283,5 +298,22 @@ impl Accessibility for WinAx {
         }
         .map_err(err("act"))?;
         Ok(act.via())
+    }
+
+    fn focused(&mut self, target: Option<TargetBinding>) -> Option<FocusRead> {
+        // SAFETY: current-property reads on the focused element; any failure
+        // (nothing focused, a secure desktop, an app that went away) is None.
+        unsafe {
+            let e = self.uia.GetFocusedElement().ok()?;
+            let pid = e.CurrentProcessId().ok()? as u32;
+            uia::focus_read(
+                e.CurrentControlType().ok()?.0,
+                &e.CurrentName().map(|s| s.to_string()).unwrap_or_default(),
+                &e.CurrentHelpText().map(|s| s.to_string()).unwrap_or_default(),
+                pid,
+                probe::start_time(pid),
+                target,
+            )
+        }
     }
 }

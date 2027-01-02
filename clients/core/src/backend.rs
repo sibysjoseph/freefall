@@ -3,7 +3,7 @@
 
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, DisplayInfo, Mode, Point};
 
 /// One encoded frame.
 #[derive(Debug, Clone)]
@@ -48,6 +48,25 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// The element with keyboard focus, for `client.state.ax_focus`: only
+    /// when it belongs to `target` (Private mode), or to whatever app is in
+    /// front when there is no target (full screen, where every pixel is sent
+    /// anyway). Never a value; a password field is named, never read.
+    /// Default: unknown (None).
+    fn focused(&mut self, target: Option<TargetBinding>) -> Option<FocusRead> {
+        let _ = target;
+        None
+    }
+}
+
+/// The focused element as a backend reads it (`Accessibility::focused`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FocusRead {
+    /// The table's role names (`field`, `button`, ...).
+    pub role: String,
+    pub title: String,
+    /// Title and text of the dialog around it, when it sits in one.
+    pub dialog: Option<String>,
 }
 
 pub trait Input {
@@ -92,6 +111,16 @@ pub trait Input {
     /// fire. Backends that hold a button override it.
     fn let_go(&mut self) -> Result<Vec<String>, String> {
         self.release_all()
+    }
+    /// The pointer in global points, for `client.state`. A backend that
+    /// cannot tell returns None, and then the session sends no
+    /// `client.state` at all.
+    fn pointer(&self) -> Option<Point> {
+        None
+    }
+    /// The app instance whose window is in front, for `client.state`.
+    fn frontmost(&self) -> Option<TargetBinding> {
+        None
     }
 }
 

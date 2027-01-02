@@ -263,10 +263,19 @@ const CONTROLS: [&str; 13] = [
     "terminal",
 ];
 const CONTENT: [&str; 2] = ["text", "image"];
+/// Section headings ("Results", "Comments") are listed in reading order
+/// among the enabled controls, so the link under a heading follows it.
+const HEADING: &str = "heading";
+/// Slots kept for text and images when a window has more than
+/// MAX_ELEMENTS: the short text a window shows ("Display is 42", a
+/// dialog's message) tells whether a step worked, and a busy window's
+/// controls would otherwise push all of it out.
+pub const TEXT_RESERVE: usize = 20;
 
-/// Build the numbered element table of the bound target: enabled controls,
-/// then disabled ones, then text and images, each in reading order; at most
-/// 150 (`truncated` when more). Nodes of other processes, secure fields and
+/// Build the numbered element table of the bound target: enabled controls
+/// and headings, then disabled ones, then text and images, each in reading
+/// order; at most 150 (`truncated` when more), keeping up to TEXT_RESERVE
+/// text and images when there are more. Nodes of other processes, secure fields and
 /// their subtrees, and nodes whose centre is outside the frame are dropped.
 pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {
     type Found<'a> = Vec<(u8, &'a AxNode, Option<String>)>;
@@ -279,7 +288,9 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
         }
         let (cx, cy) = (n.rect[0] + n.rect[2] / 2, n.rect[1] + n.rect[3] / 2);
         let inside = cx >= 0 && cy >= 0 && cx < frame[0] as i64 && cy < frame[1] as i64;
-        let group = if CONTROLS.contains(&n.role.as_str()) {
+        let group = if n.role == HEADING {
+            Some(0)
+        } else if CONTROLS.contains(&n.role.as_str()) {
             Some(if n.enabled { 0 } else { 1 })
         } else if CONTENT.contains(&n.role.as_str()) {
             Some(2)
@@ -300,6 +311,23 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
     }
     found.sort_by_key(|(g, n, _)| (*g, n.rect[1], n.rect[0]));
     let truncated = found.len() > MAX_ELEMENTS;
+    if truncated {
+        // Keep up to TEXT_RESERVE of the text and images (group 2, last):
+        // drop controls from the end of the list to make room.
+        let content = found.iter().filter(|(g, _, _)| *g == 2).count().min(TEXT_RESERVE);
+        let controls = MAX_ELEMENTS - content;
+        let mut kept_controls = 0;
+        let mut kept_content = 0;
+        found.retain(|(g, _, _)| {
+            if *g == 2 {
+                kept_content += 1;
+                kept_content <= content
+            } else {
+                kept_controls += 1;
+                kept_controls <= controls
+            }
+        });
+    }
     let table = found
         .into_iter()
         .take(MAX_ELEMENTS)
@@ -487,6 +515,31 @@ mod tests {
         let many: Vec<AxNode> = (0..200).map(|i| node("button", "b", APP, [i, 0, 1, 1])).collect();
         let (table, truncated) = element_table(&many, APP, [400, 300]);
         assert_eq!((table.len(), truncated), (MAX_ELEMENTS, true));
+    }
+
+    #[test]
+    fn headings_sit_among_the_links_and_a_busy_window_keeps_its_text() {
+        let page = vec![
+            node("link", "Sign in", APP, [300, 0, 50, 10]),
+            node("heading", "Results", APP, [0, 40, 100, 10]),
+            node("link", "First result", APP, [0, 60, 100, 10]),
+            node("text", "About 3 results", APP, [0, 50, 100, 5]),
+        ];
+        let (table, _) = element_table(&page, APP, [400, 300]);
+        let order: Vec<_> = table.iter().map(|e| e.title.clone().unwrap()).collect();
+        assert_eq!(order, ["Sign in", "Results", "First result", "About 3 results"]);
+
+        let mut busy: Vec<AxNode> = (0..200).map(|i| node("button", "b", APP, [i, 0, 1, 1])).collect();
+        busy.extend((0..30).map(|i| node("text", "Display is 42", APP, [i, 100, 1, 1])));
+        let (table, truncated) = element_table(&busy, APP, [400, 300]);
+        assert!(truncated);
+        assert_eq!(table.len(), MAX_ELEMENTS);
+        let text = table.iter().filter(|e| e.role == "text").count();
+        assert_eq!(text, TEXT_RESERVE);
+        assert_eq!(table[0].x, 0, "controls keep their order from the top");
+        assert_eq!(table.last().unwrap().role, "text");
+        let numbers: Vec<u32> = table.iter().map(|e| e.n.unwrap()).collect();
+        assert_eq!(numbers, (1..=MAX_ELEMENTS as u32).collect::<Vec<_>>());
     }
 
     #[test]

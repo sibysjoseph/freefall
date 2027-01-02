@@ -235,7 +235,14 @@ def test_risk_question_marks_element_text_as_untrusted():
 # ----------------------------------------------------------------- server
 @asynccontextmanager
 async def client(
-    mode="background", target="FixtureApp", decider="local", script=None, monkeypatch=None, modes=None, platform=None
+    mode="background",
+    target="FixtureApp",
+    decider="local",
+    script=None,
+    monkeypatch=None,
+    modes=None,
+    platform=None,
+    capabilities=None,
 ):
     """`platform`: the client's OS in session.create; None leaves it out (the brain's own OS)."""
     hub = Hub(Config(provider="fake", decider=decider, stt="fake:search"))
@@ -246,6 +253,8 @@ async def client(
                 create["target_app"] = target
             if platform:
                 create["platform"] = platform
+            if capabilities is not None:
+                create["capabilities"] = list(capabilities)
             await send(ws, "session.create", **create)
             await until(ws, "session.created")
             await ws.send(frame())
@@ -267,6 +276,26 @@ def test_element_command_reaches_the_client_with_its_table():
                 assert c["line"] == want and c["element"]["table"] == "t1" and c["mode"] == "background"
                 await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             assert all("ok" in line for line in await work)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("capabilities", [None, ["ax.query", "ax.elements", "ax.front"]])
+def test_full_screen_tables_only_from_a_client_that_lists_the_front_app(capabilities):
+    """Without a target app, a table is taken only from a client that said
+    it lists the app in front (`ax.front`, the Windows client in full
+    screen once the user allowed window text)."""
+
+    async def run():
+        async with client(mode="dry-run", target=None, capabilities=capabilities) as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND))
+            await asyncio.sleep(0.05)
+            if capabilities:
+                assert s.elements.latest.table == "t1"
+            else:
+                err = await until(ws, "error")
+                assert err["code"] == "bad_event"
+                assert s.elements.latest is None
 
     asyncio.run(run())
 

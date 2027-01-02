@@ -74,6 +74,49 @@ def normalize_language(code: str | None) -> str:
     return base
 
 
+MAX_WORDS = 30
+MAX_WORD_CHARS = 40
+
+
+def parse_words(words: str | None) -> list[str]:
+    """`stt_words` ("ynoTV, Jurassic Park") as a clean list: trimmed, no
+    duplicates, at most MAX_WORDS names of at most MAX_WORD_CHARS printable
+    characters each (a hint, never a second prompt)."""
+    out: list[str] = []
+    for w in (words or "").split(","):
+        w = " ".join("".join(c for c in w if c.isprintable() and c not in '"\\').split())[:MAX_WORD_CHARS]
+        if w and w not in out:
+            out.append(w)
+    return out[:MAX_WORDS]
+
+
+# Speech reaches about -40 dBFS at its loudest even from a quiet speaker; a
+# recording whose loudest 30 ms stays below this held no clear speech.
+HINT_ECHO_DBFS = -42.0
+
+
+def _loudest_dbfs(pcm: bytes, rate: int) -> float:
+    from .vad import rms_dbfs
+
+    step = max(2, int(rate * 0.03) * 2)
+    return max((rms_dbfs(pcm[i : i + step]) for i in range(0, len(pcm), step)), default=-120.0)
+
+
+def _bare(text: str) -> str:
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
+def hint_echo(text: str, words: list[str], pcm: bytes, rate: int) -> bool:
+    """A transcript that is only one of the hinted names, from a recording
+    with no clear speech: the model read the hint back from faint noise
+    (`stt_words`), so it is dropped rather than opening that app."""
+    if not words or not text:
+        return False
+    if _bare(text) not in {_bare(w) for w in words}:
+        return False
+    return _loudest_dbfs(pcm, rate) < HINT_ECHO_DBFS
+
+
 def language_name(code: str | None) -> str:
     base = normalize_language(code)
     return LANGUAGES.get(base, base)
@@ -121,13 +164,22 @@ KEYLESS_VENDORS = {"openai-compatible"}
 
 
 class OpenAITranscription:
-    def __init__(self, model: str, api_key: str | None, base_url: str, vendor: str = "openai", language: str = ""):
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None,
+        base_url: str,
+        vendor: str = "openai",
+        language: str = "",
+        words: list[str] | None = None,
+    ):
         self.model = model
         self.vendor = vendor
         self.name = f"{vendor}:{model}"
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
+        self.words = list(words or [])
         self.last_ms = 0.0
         self.last_request: dict[str, str] = {}  # form fields of the last call (tests, logs); never the key
 
@@ -135,6 +187,8 @@ class OpenAITranscription:
         data = {"model": self.model, "response_format": "json"}
         if self.language:
             data["language"] = self.language
+        if self.words:
+            data["prompt"] = ", ".join(self.words)  # the transcription API's spelling hint
         return data
 
     @property
@@ -157,25 +211,33 @@ class OpenAITranscription:
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
-        return (resp.json().get("text") or "").strip()
+        text = (resp.json().get("text") or "").strip()
+        return "" if hint_echo(text, self.words, pcm, rate) else text
 
 
 class GeminiTranscription:
     _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
 
-    def __init__(self, model: str, api_key: str | None, base_url: str, language: str = ""):
+    def __init__(
+        self, model: str, api_key: str | None, base_url: str, language: str = "", words: list[str] | None = None
+    ):
         self.model = (model or "gemini-3.5-flash-lite").removeprefix("models/")
         self.name = f"gemini:{self.model}"
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
+        self.words = list(words or [])
         self.last_ms = 0.0
 
     @property
     def prompt(self) -> str:
-        if not self.language:
-            return self._PROMPT
-        return f"The speaker uses {language_name(self.language)}. " + self._PROMPT
+        out = self._PROMPT
+        if self.words:
+            names = ", ".join(f'"{w}"' for w in self.words)
+            out = f"Names the speaker may say, spelled exactly like this: {names}. " + out
+        if self.language:
+            out = f"The speaker uses {language_name(self.language)}. " + out
+        return out
 
     @property
     def key_missing(self) -> bool:
@@ -213,7 +275,8 @@ class GeminiTranscription:
             for part in cand.get("content", {}).get("parts", [])
             if part.get("text") and not part.get("thought")
         ]
-        return "".join(parts).strip()
+        text = "".join(parts).strip()
+        return "" if hint_echo(text, self.words, pcm, rate) else text
 
 
 class LocalURLError(ValueError):
@@ -419,6 +482,7 @@ def voice_stays_local(config: Config) -> bool:
 def make_stt(spec: str, config: Config) -> STT:
     vendor, model = split_spec(spec)
     language = getattr(config, "stt_language", "")
+    words = parse_words(getattr(config, "stt_words", ""))
     if vendor == "fake":
         return FakeSTT(model)
     if vendor == "off":
@@ -426,11 +490,11 @@ def make_stt(spec: str, config: Config) -> STT:
     if vendor == LOCAL_VENDOR:
         return LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language)
     if vendor in {"openai", "groq", "openai-compatible"}:
-        return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language)
+        return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language, words)
     if vendor == "deepseek":
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
     if is_local(spec):
         return LocalTranscription(spec, normalize_language(language))
     if vendor == "gemini":
-        return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
+        return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language, words)
     raise ValueError(f"unknown STT {spec!r}")

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::{AxAction, Input};
+use freefall_client_core::backend::{AxAction, FocusRead, Input};
 use freefall_client_core::fakes::{self, FakeHandles};
 use freefall_client_core::media;
 use freefall_client_core::plan::PlannedEvent;
@@ -868,6 +868,149 @@ fn client_state_never_names_another_app() {
     assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
     c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
+}
+
+#[test]
+fn each_frame_reports_focus_after_the_last_command_run() {
+    // A backend that cannot read the pointer sends no client.state at all.
+    let (mut c, mut brain, _) = session(Mode::DryRun, true);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    brain.expect(ev::AX_ELEMENTS);
+    assert!(brain.idle());
+
+    let (mut c, mut brain, h) = session(Mode::DryRun, true);
+    *h.pointer.borrow_mut() = Some(Point { x: 5.0, y: 6.0 });
+    *h.focus.borrow_mut() = Some(FocusRead {
+        role: "field".into(),
+        title: "Search".into(),
+        dialog: Some("Find".into()),
+    });
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    brain.expect(ev::AX_ELEMENTS);
+    let state = brain.expect("client.state");
+    assert_eq!(state["pointer"], json!({"x": 5.0, "y": 6.0}));
+    assert_eq!(
+        state["ax_focus"],
+        json!({"role": "field", "title": "Search", "context": "Find"}),
+        "no command has run yet: no after_cmd"
+    );
+    command(&mut brain, &mut c, json!([{"cmd_id": "c_1", "line": "say \"hi\""}]));
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    brain.expect(ev::AX_ELEMENTS);
+    let state = brain.expect("client.state");
+    assert_eq!(state["ax_focus"]["after_cmd"], json!("c_1"));
+    assert_eq!(
+        h.focus_asks.borrow().last(),
+        Some(&Some(APP)),
+        "Private mode asks about the target only"
+    );
+
+    // Nothing focused: the report leaves ax_focus out (the brain then forgets the old one).
+    *h.focus.borrow_mut() = None;
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    brain.expect(ev::AX_ELEMENTS);
+    assert!(brain.expect("client.state").get("ax_focus").is_none());
+
+    // Full screen: the front app's focus (no target to hold it to).
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    *h.pointer.borrow_mut() = Some(Point { x: 0.0, y: 0.0 });
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    brain.expect("client.state");
+    assert_eq!(h.focus_asks.borrow().as_slice(), &[None]);
+}
+
+fn front_session(created: Value) -> (Client<MemTransport>, Brain, FakeHandles) {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    h.alive.borrow_mut().insert(APP.pid, APP.start_time);
+    let mut cfg = ClientConfig::new("freefall-windows/0.1");
+    cfg.mode = Mode::DryRun;
+    cfg.front_tables = true;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", created);
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    assert!(create["capabilities"].to_string().contains(CAPABILITIES[1]), "{create}");
+    (c, brain, h)
+}
+
+#[test]
+fn full_screen_window_text_lists_the_front_app_only() {
+    let (mut c, mut brain, h) = front_session(json!({
+        "session": "s_1", "brain": "freefall/0.2",
+        "provider": "gemini:gemini-3.5-flash", "decider": "heuristic", "stt": "gemini:gemini-3.5-flash-lite"
+    }));
+    *h.tree.borrow_mut() = vec![
+        button("Save", [10, 10, 50, 20], true),
+        AxNode {
+            role: "heading".into(),
+            title: Some("Results".into()),
+            enabled: true,
+            owner: Some(APP),
+            rect: [10, 40, 100, 10],
+            ..Default::default()
+        },
+    ];
+    // Nothing in front: a frame without a table.
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    assert!(brain.idle());
+    assert!(h.ax_reads.borrow().is_empty());
+
+    *h.front.borrow_mut() = Some(APP);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    let table = brain.expect(ev::AX_ELEMENTS);
+    let names: Vec<_> = table["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["title"].clone())
+        .collect();
+    assert_eq!(names, [json!("Save"), json!("Results")]);
+    assert_eq!(h.ax_reads.borrow().as_slice(), &[APP]);
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "press #1", "frame_seq": 2, "element": {"table": table["table"], "n": 1}}]),
+    );
+    assert_eq!(r[0]["observed"]["planned"], json!(["ax press #1"]), "{r:?}");
+}
+
+#[test]
+fn window_text_is_never_shared_with_a_service_other_than_gemini() {
+    let created = |provider: &str| json!({"session": "s_1", "brain": "freefall/0.2", "provider": provider, "decider": "local", "voice_local": true});
+    let (mut c, mut brain, h) = front_session(created("openai:gpt-5"));
+    assert!(!c.cfg.front_tables);
+    assert!(c.log.iter().any(|l| l.starts_with("window text off")), "{:?}", c.log);
+    *h.front.borrow_mut() = Some(APP);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    assert!(brain.idle(), "no table");
+    assert!(h.ax_reads.borrow().is_empty());
+
+    let (c, _, _) = front_session(created("gemini:gemini-3.5-flash"));
+    assert!(c.cfg.front_tables, "Gemini only: shared");
+    // A job the brain does not name may leave the computer: not shared.
+    let (c, _, _) = front_session(json!({"session": "s_1", "brain": "freefall/0.2", "provider": "gemini:x"}));
+    assert!(!c.cfg.front_tables);
+    // Gemini through OpenRouter is OpenRouter, not Google: not shared.
+    let (c, _, _) = front_session(created("openrouter:google/gemini-3.5-flash"));
+    assert!(!c.cfg.front_tables);
 }
 
 #[test]

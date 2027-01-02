@@ -85,3 +85,65 @@ fn the_brain_plans_ctrl_for_the_windows_client() {
     assert!(!planned.contains("cmd"), "{planned}");
     assert!(h.posted.borrow().is_empty(), "dry-run posts nothing");
 }
+
+#[test]
+fn the_brain_takes_focus_reports_and_heading_tables() {
+    use freefall_client_core::backend::FocusRead;
+    use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
+    use freefall_client_core::protocol::Point;
+
+    let Some((_b, url)) = brain() else { return };
+    let app = TargetBinding {
+        pid: 42,
+        start_time: 4200,
+    };
+    let (backends, h) = fakes::backends(Some(app));
+    let node = |role: &str, title: &str, y| AxNode {
+        role: role.into(),
+        title: Some(title.into()),
+        enabled: true,
+        owner: Some(app),
+        rect: [10, y, 100, 10],
+        ..Default::default()
+    };
+    *h.tree.borrow_mut() = vec![
+        node("heading", "Results", 10),
+        node("link", "First result", 30),
+        node("text", "About 3 results", 50),
+    ];
+    *h.pointer.borrow_mut() = Some(Point { x: 5.0, y: 5.0 });
+    *h.focus.borrow_mut() = Some(FocusRead {
+        role: "field".into(),
+        title: "Search".into(),
+        dialog: None,
+    });
+    let mut cfg = ClientConfig::new(freefall_windows::CLIENT_NAME);
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: app,
+        name: "FixtureApp".into(),
+    };
+    let t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+    let mut c = Client::new(cfg, t, backends);
+    c.start(Duration::from_secs(5)).unwrap();
+    c.capture_once().unwrap();
+    c.send_text("zoom in").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        assert!(Instant::now() < deadline, "no task end: {:?}", c.log);
+        if let Some(BrainEvent::TaskUpdated(t)) = c.pump(Duration::from_millis(100)).unwrap()
+            && t.state == "done"
+        {
+            break;
+        }
+    }
+    c.capture_once().unwrap();
+    for _ in 0..5 {
+        c.pump(Duration::from_millis(50)).unwrap();
+    }
+    assert!(
+        !c.log.iter().any(|l| l.starts_with("brain error")),
+        "the brain refused a report: {:?}",
+        c.log
+    );
+}
