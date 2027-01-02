@@ -127,6 +127,8 @@ pub struct Client<T: Transport> {
     ids: u64,
     pub session: Option<String>,
     seq: u32,
+    /// Push to talk: the sequence number of the last `audio_in` frame.
+    audio_seq: u32,
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
@@ -164,6 +166,7 @@ impl<T: Transport> Client<T> {
             ids: 0,
             session: None,
             seq: 0,
+            audio_seq: 0,
             frames: VecDeque::new(),
             guard,
             tables: VecDeque::new(),
@@ -287,6 +290,26 @@ impl<T: Transport> Client<T> {
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    /// Push to talk: PCM16 24 kHz mono little-endian bytes recorded while
+    /// the talk keys are held, as one `audio_in` media frame.
+    pub fn send_audio(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        if pcm.len() % 2 != 0 {
+            return Err("push to talk: PCM16 needs whole samples".into());
+        }
+        self.audio_seq += 1;
+        let frame = media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm);
+        self.t.send_binary(frame)
+    }
+
+    /// Push to talk: the talk keys were let go. The brain transcribes what
+    /// `send_audio` sent and starts the task.
+    pub fn end_audio(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
     }
 
     /// Capture and send one frame if the scope allows it, then the target's

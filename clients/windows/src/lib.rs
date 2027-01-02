@@ -15,6 +15,9 @@
 //!   EVENT_TAG only in drive mode, refused while a modifier is held ([`keys`]).
 //! - user monitor: low-level keyboard and mouse hooks; Esc twice stops
 //!   everything, user input takes over ([`hooks`], `win::monitor`).
+//! - push to talk (`--voice`): hold Ctrl+Space and speak; the default
+//!   microphone (waveIn, PCM16 24 kHz mono) streams to the brain, which
+//!   transcribes it ([`talk`], `win::mic`).
 //!
 //! Everything that decides something is OS-neutral and tested on any OS.
 //! The `win` module only calls the Windows APIs and is compiled on Windows
@@ -25,6 +28,7 @@ pub mod brain;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod talk;
 pub mod uia;
 pub mod winlist;
 
@@ -34,6 +38,7 @@ pub mod win;
 use freefall_client_core::consent::Gate;
 use freefall_client_core::fakes;
 use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
+use freefall_client_core::talk::FakeTalk;
 
 pub const CLIENT_NAME: &str = concat!(
     "freefall-windows/",
@@ -73,7 +78,12 @@ pub fn main() -> i32 {
         // --fake never starts a brain: it is the Start menu entry's check
         // for one that already answers.
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
-        runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print).map_err(explain)
+        // --voice: a scripted second of tone, no microphone.
+        let hooks = RunHooks {
+            talk: a.voice.then(|| Box::new(FakeTalk::tone()) as _),
+            ..RunHooks::fake()
+        };
+        runner::run_with_output(CLIENT_NAME, &a, backends, hooks, print).map_err(explain)
     } else {
         run_real(&a, print)
     };
@@ -97,10 +107,10 @@ fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
         ..a.clone()
     };
     let owner_token = ensured.owner_token;
-    // A run without --text only checks the connection: no capture backend,
-    // no input hooks; the fake ones stand in and no frame is sent. It still
-    // proves the token of the brain this run started.
-    let result = if a.text.is_none() {
+    // A run without --text or --voice only checks the connection: no capture
+    // backend, no input hooks; the fake ones stand in and no frame is sent.
+    // It still proves the token of the brain this run started.
+    let result = if a.text.is_none() && !a.voice {
         let backends = fakes::backends(None).0;
         let hooks = RunHooks {
             owner_token,
@@ -144,8 +154,13 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         // What is shared, printed once the user said yes.
         consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
         owner_token,
+        talk: a.voice.then(|| Box::new(win::mic::WinTalk::default()) as _),
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    let result = runner::run_with_output(CLIENT_NAME, a, backends, hooks, output);
+    if a.voice {
+        win::mic::flush_console_input();
+    }
+    result
 }
 
 #[cfg(not(windows))]
@@ -155,6 +170,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
         user_events: Box::new(Vec::new),
         consent: Some(Gate::terminal(a.yes)),
         owner_token,
+        talk: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }
