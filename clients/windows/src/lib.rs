@@ -36,6 +36,7 @@ pub mod open;
 pub mod quick_write;
 pub mod talk;
 pub mod uia;
+pub mod voice;
 pub mod winlist;
 
 #[cfg(windows)]
@@ -182,6 +183,8 @@ pub struct Ui {
     /// Starts Claude Code with a request the brain handed over; None: the
     /// brain plans building work on screen as before.
     pub handoff: Option<runner::HandoffStart>,
+    /// Speaks the replies and listens for the next request; None: text only.
+    pub converse: Option<Box<dyn freefall_client_core::talk::Converse>>,
 }
 
 #[cfg(windows)]
@@ -197,6 +200,7 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         confirm: None,
         // Only the listener hands requests to Claude Code (it asks first).
         handoff: None,
+        converse: None,
     };
     let result = real_with(a, owner_token, output, ui);
     if a.voice {
@@ -224,6 +228,7 @@ pub fn real_with(a: &Args, owner_token: Option<String>, output: impl FnMut(Strin
         step_aside: ui.step_aside,
         confirm: ui.confirm,
         handoff: ui.handoff,
+        converse: ui.converse,
     };
     runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
 }
@@ -240,6 +245,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
         step_aside: None,
         confirm: None,
         handoff: None,
+        converse: None,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }

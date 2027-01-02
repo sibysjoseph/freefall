@@ -5,14 +5,16 @@
 //! HKCU Run key) and the loop that turns each Ctrl+Space press into a task.
 //! The decisions live in [`crate::listen`].
 
+use std::cell::{Cell, RefCell};
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::rc::Rc;
 use std::time::Duration;
 
 use freefall_client_core::consent::{self, Gate};
 use freefall_client_core::protocol::Mode;
 use freefall_client_core::runner::Args;
-use freefall_client_core::talk::Talk;
+use freefall_client_core::talk::{Converse, Talk};
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
 use windows::Win32::System::Console::FreeConsole;
@@ -20,6 +22,7 @@ use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegOpenKeyExW, RegSetValueExW,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, SetEvent, WaitForSingleObject,
 };
@@ -34,9 +37,11 @@ use crate::handoff;
 use crate::listen::{self, Sound};
 use crate::quick_write::{self, Command, End};
 use crate::talk::LISTEN_BUFFERS;
-use crate::{Ui, disclosure, real_with};
+use crate::{Ui, disclosure, real_with, voice};
 
 use super::mic::WinTalk;
+use super::voice::Voice;
+use super::wake::Wake;
 
 /// A Yes/No pop-up in front of every window. True for Yes.
 pub fn ask_yes_no(question: &str) -> bool {
@@ -120,7 +125,61 @@ impl Log {
 
     fn line(&mut self, line: &str) {
         if let Some(f) = &mut self.0 {
-            let _ = writeln!(f, "{line}");
+            // SAFETY: reads the clock.
+            let t = unsafe { GetLocalTime() };
+            let at = [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond];
+            let _ = writeln!(f, "{}", listen::stamped(at, line));
+        }
+    }
+}
+
+/// One conversation's talk back: the voice, and the microphone after each
+/// reply. "Maverick" said over a reply stops it and listens at once.
+struct TalkBack {
+    voice: Voice,
+    wake: Rc<RefCell<Wake>>,
+    /// A step was already confirmed in this request (at most one pop-up each).
+    asked: Rc<Cell<bool>>,
+}
+
+impl Converse for TalkBack {
+    fn say(&mut self, text: &str) {
+        self.voice.say(text);
+    }
+
+    fn speaking(&mut self) -> bool {
+        if self.voice.speaking() && self.wake.borrow().take().is_some() {
+            self.voice.hush();
+        }
+        self.voice.speaking()
+    }
+
+    fn hush(&mut self) {
+        self.voice.hush();
+    }
+
+    fn listen(&mut self) -> Result<Box<dyn Talk>, String> {
+        self.asked.set(false);
+        beep(Sound::Listening);
+        std::thread::sleep(listen::WAKE_SOUND_GAP);
+        Ok(Box::new(WinTalk::hands_free(LISTEN_BUFFERS)?))
+    }
+}
+
+/// The voice, unless it is turned off or Windows cannot speak.
+fn start_voice(log: &mut Log) -> Option<Voice> {
+    if !voice::enabled(std::env::var(voice::TALK_BACK_ENV).ok().as_deref()) {
+        log.line("talk back: off");
+        return None;
+    }
+    match Voice::start(std::env::var(voice::VOICE_ENV).ok()) {
+        Ok((v, name)) => {
+            log.line(&format!("talk back: on, spoken on this PC by {name}"));
+            Some(v)
+        }
+        Err(e) => {
+            log.line(&format!("talk back: off, {e}"));
+            None
         }
     }
 }
@@ -176,7 +235,7 @@ pub fn run(a: &Args) -> Result<(), String> {
 
     // "Maverick", recognized on this PC, is the only way to start a task.
     super::init()?;
-    let wake = super::wake::Wake::start().map_err(|e| {
+    let wake = Wake::start().map_err(|e| {
         log.line(&e);
         format!(
             "{e}\n\nFreefall starts a voice task only when it hears \"Maverick\", \
@@ -184,6 +243,8 @@ pub fn run(a: &Args) -> Result<(), String> {
         )
     })?;
     log.line("listening for \"Maverick\" (Windows speech recognition, on this PC)");
+    let wake = Rc::new(RefCell::new(wake));
+    let voice = start_voice(&mut log);
 
     let exe = std::env::current_exe().unwrap_or_default();
     let mut kept: Option<brain::Ensured> = None;
@@ -203,7 +264,7 @@ pub fn run(a: &Args) -> Result<(), String> {
 
         // Wait for "Maverick", or for the stop. The word heard while the
         // last task ran does not count.
-        wake.take();
+        wake.borrow().take();
         let talk;
         loop {
             // SAFETY: an event handle this process owns.
@@ -211,11 +272,23 @@ pub fn run(a: &Args) -> Result<(), String> {
                 log.line("listener stopped");
                 return Ok(());
             }
-            let heard = wake.take();
+            for note in wake.borrow().notes() {
+                log.line(&note);
+            }
+            if let Some(note) = wake.borrow_mut().keep() {
+                log.line(&note);
+            }
+            let heard = wake.borrow().take();
+            // "Maverick" over a failure still being read out: stop reading.
+            if heard.is_some()
+                && let Some(v) = &voice
+            {
+                v.hush();
+            }
             if let Some(command @ (Command::Dictate | Command::WriteForMe)) = heard {
                 dictate(command, quick, &mut log);
                 // What was heard while dictating does not count.
-                wake.take();
+                wake.borrow().take();
             } else if heard.is_some() {
                 // The sound first, so the recording does not start with it.
                 beep(Sound::Listening);
@@ -229,8 +302,9 @@ pub fn run(a: &Args) -> Result<(), String> {
 
         let mut task = listen::task_args(a, &ensured.url);
         task.window_text = window_text;
-        let asked = std::rc::Rc::new(std::cell::Cell::new(false));
-        let notes = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let asked = Rc::new(Cell::new(false));
+        let turn_asked = asked.clone();
+        let notes = Rc::new(RefCell::new(Vec::<String>::new()));
         let task_notes = notes.clone();
         let mut lines = Vec::new();
         let ui = Ui {
@@ -262,6 +336,13 @@ pub fn run(a: &Args) -> Result<(), String> {
                     crate::handoff::start(&h.text).inspect_err(|e| show_notice(e))
                 }) as _
             }),
+            converse: voice.clone().map(|voice| {
+                Box::new(TalkBack {
+                    voice,
+                    wake: wake.clone(),
+                    asked: turn_asked,
+                }) as _
+            }),
         };
         let result = real_with(&task, ensured.owner_token.clone(), |l| lines.push(l), ui);
         for l in task_notes.borrow().iter().chain(&lines) {
@@ -271,6 +352,21 @@ pub fn run(a: &Args) -> Result<(), String> {
             log.line(&format!("error: {e}"));
         }
         beep(listen::end_sound(&result, &lines));
+        if let Some(v) = &voice {
+            let last = match &result {
+                Err(e) if e == "task stopped" => Some(voice::failure(voice::brain_error(&lines).unwrap_or(e))),
+                Err(e) => Some(voice::failure(e)),
+                Ok(()) if lines.iter().any(|l| l.starts_with("handoff: ")) => {
+                    Some("I've passed that to Claude Code.".to_string())
+                }
+                Ok(()) => None,
+            };
+            if let Some(text) = last {
+                // After the end sound, which the voice would cut off.
+                std::thread::sleep(listen::WAKE_SOUND_GAP);
+                v.say(&text);
+            }
+        }
     }
 }
 

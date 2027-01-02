@@ -355,6 +355,10 @@ impl Talk for WinTalk {
         self.released = true;
     }
 
+    fn nothing_said(&self) -> bool {
+        self.hands_free.as_ref().is_some_and(|e| !e.spoke())
+    }
+
     fn notice(&mut self) -> Option<String> {
         // SAFETY: the pseudo-handle of this process needs no closing.
         let me = elevated(unsafe { GetCurrentProcess() }).unwrap_or(false);

@@ -94,6 +94,28 @@ in a pop-up. The word heard while a task runs is ignored. The
 silence thresholds (`talk::endpoint`) are tuned for a normal desk
 microphone.
 
+If Windows ends the recognition session, the listener starts it again.
+`listen.log` says so, says when the microphone first hears sound and speech,
+and notes a "Maverick" that was heard too unsurely to act on.
+
+### Talk back
+
+Freefall speaks its replies: each `say` line as it comes, else the task's
+summary when it is done, and why when it failed. The voice is one installed in
+Windows (Windows.Media.SpeechSynthesis): the text is not sent anywhere to be
+spoken. After a reply it plays the listening sound and records again, so you
+can answer or ask the next thing without "Maverick"; the brain keeps the
+conversation. 6 s with no speech ends it, and that silence is not transcribed.
+Anything said in those seconds is taken as a request, so it can also pick up
+other people in the room. Say "Maverick" over a reply to cut it short. Esc
+twice stops the task and the voice.
+
+`FREEFALL_VOICE` names a voice (part of its name, such as `Zira`); without it a
+British male voice is used if installed, then an English male one, then the
+Windows default. More voices: Settings > Time & language > Speech.
+`FREEFALL_TALK_BACK=0` turns talk back and follow-ups off. Both are read when
+the listener starts.
+
 ### Dictating with Claude's Quick Write
 
 [Quick Write](https://support.claude.com/en/articles/18981055-use-quick-write-in-claude-desktop)
